@@ -9,10 +9,10 @@ use system::show_system_share;
 use std::{path::PathBuf, process::Command, ptr};
 use windows_sys::Win32::{
     Foundation::HWND,
-    UI::{Shell::ShellExecuteW, WindowsAndMessaging::{CreatePopupMenu, HMENU, SW_SHOWNORMAL}},
+    UI::{Shell::ShellExecuteW, WindowsAndMessaging::{SW_SHOWNORMAL}},
 };
 use winrust_common::{t, tf};
-use crate::{menu, w, warn};
+use crate::{w, warn};
 
 pub const MENU_SHARE_BASE: u32 = 0x9100;
 const MENU_SHARE_MAX: u32 = 0x91FF;
@@ -74,17 +74,8 @@ pub fn build_entries(paths: &[PathBuf]) -> Vec<ShareEntry> {
     out
 }
 
-pub unsafe fn append_submenu(parent_menu: HMENU, paths: &[PathBuf]) -> Vec<ShareEntry> {
-    let entries = build_entries(paths);
-    if entries.is_empty() { return entries; }
-    let sub = unsafe { CreatePopupMenu() };
-    for e in &entries {
-        if e.sep_before { unsafe { menu::sep(sub) }; }
-        unsafe { menu::item(sub, e.id as usize, e.glyph, &e.label, false) };
-    }
-    let lbl = t!("Поделиться", "Share", ja: "共有", pt: "Compartilhar", zh: "分享", es: "Compartir", de: "Teilen", fr: "Partager", tr: "Paylaş", tw: "分享", ko: "공유", uk: "Поділитися");
-    unsafe { menu::submenu(parent_menu, "\u{E72D}", lbl, sub) };
-    entries
+pub(crate) fn share_label() -> &'static str {
+    t!("Поделиться", "Share", ja: "共有", pt: "Compartilhar", zh: "分享", es: "Compartir", de: "Teilen", fr: "Partager", tr: "Paylaş", tw: "分享", ko: "공유", uk: "Поділитися")
 }
 
 pub fn is_share_id(id: u32) -> bool { (MENU_SHARE_BASE..=MENU_SHARE_MAX).contains(&id) }

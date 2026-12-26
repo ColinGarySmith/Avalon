@@ -5,10 +5,11 @@ use super::ui::{apply, command, create, drop_big_icon, hit, invalidate_header, l
 use super::*;
 #[cfg(test)]
 use super::paint::matches;
-use crate::{menu, put, SORT_ASC, SORT_COL};
+use crate::{menu, put};
 use windows_sys::Win32::{Graphics::Gdi::*, UI::{Controls::*, Input::KeyboardAndMouse::{SetFocus, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT}, WindowsAndMessaging::*}};
 
 pub(super) unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if let Some(result) = crate::ui::caption_message(h, m, wp, lp) { return result; }
     let style_changed = m == winrust_common::style::msg() || (m == WM_SETTINGCHANGE && wp == SPI_SETNONCLIENTMETRICS as usize);
     let windows_changed = (m == WM_THEMECHANGED || (m == WM_SETTINGCHANGE && wp == 0))
         && winrust_common::style::refresh_windows_look();
@@ -17,7 +18,13 @@ pub(super) unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
         if style_changed { winrust_common::style::reload(); }
         let old = FONTS.replace([0; 4]);
         for f in old.into_iter().filter(|&f| f != 0) { DeleteObject(f as _); }
-        style_edit(EDIT.get());
+        if !EDIT.get().is_null() { style_edit(EDIT.get()); }
+        if GetWindowLongW(h, GWL_STYLE) as u32 & WS_CHILD != 0 {
+            crate::ui::style_list(LIST.get());
+            InvalidateRect(LIST.get(), ptr::null(), 0);
+            layout(h);
+            return 0;
+        }
         crate::ui::restyle(h);
         winrust_common::icons::apply(h, 1);
         layout(h);
@@ -25,10 +32,12 @@ pub(super) unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
     }
     match m {
         WM_CREATE => { create(h); 0 }
+        WM_SETFOCUS => { SetFocus(LIST.get()); 0 }
+        WM_CLOSE if GetWindowLongW(h, GWL_STYLE) as u32 & WS_CHILD != 0 => 0,
         WM_BIN_LOADED => {
             let mut all = *Box::from_raw(lp as *mut Vec<Item>);
             if wp as u64 == GEN.get() {
-                sort(&mut all, SORT_COL.load(Relaxed), SORT_ASC.load(Relaxed));
+                sort(&mut all, BIN_SORT_COL.load(Relaxed), BIN_SORT_ASC.load(Relaxed));
                 ALL.set(all);
                 LOADING.set(false);
                 KillTimer(h, TIMER_LOAD);
@@ -44,6 +53,7 @@ pub(super) unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
         WM_COMMAND if wp & 0xFFFF == EDIT_ID => {
             match (wp >> 16) as u32 {
                 EN_CHANGE => {
+                    InvalidateRect(EDIT.get(), ptr::null(), 0);
                     let mut buf = [0u16; 512];
                     let n = GetWindowTextW(EDIT.get(), buf.as_mut_ptr(), 512).max(0) as usize;
                     QUERY.set(String::from_utf16_lossy(&buf[..n]));
@@ -58,8 +68,8 @@ pub(super) unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
             let dc = wp as HDC;
             SetTextColor(dc, crate::ui::pal().text);
             SetBkColor(dc, crate::ui::pill());
-            if EDIT_BRUSH.get() == 0 { EDIT_BRUSH.set(CreateSolidBrush(crate::ui::pill()) as isize); }
-            EDIT_BRUSH.get()
+            SetDCBrushColor(dc, crate::ui::pill());
+            GetStockObject(DC_BRUSH) as isize
         }
         WM_SIZE => { layout(h); 0 }
         WM_ERASEBKGND => 1, // WM_PAINT covers it all, double buffered
@@ -99,12 +109,12 @@ pub(super) unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
                     if let Some(first) = paths.first().and_then(|p| p.parent()).map(Path::to_path_buf) { paths.retain(|p| p.parent() == Some(first.as_path())); }
                     if !paths.is_empty() { let _ = crate::sh::drag(h as _, list as _, &paths); reload(h); }
                 }
-                LVN_ITEMCHANGED => { InvalidateRect(h, ptr::null(), 0); } // the buttons follow the selection
+                LVN_ITEMCHANGED => { super::embedded::refresh_bar(); InvalidateRect(h, ptr::null(), 0); } // the buttons follow the selection
                 LVN_COLUMNCLICK => {
                     let c = (*(lp as *const NMLISTVIEW)).iSubItem as usize;
-                    let asc = if SORT_COL.load(Relaxed) == c { !SORT_ASC.load(Relaxed) } else { c != 2 && c != 3 }; // dates and sizes start big
-                    SORT_COL.store(c, Relaxed);
-                    SORT_ASC.store(asc, Relaxed);
+                    let asc = if BIN_SORT_COL.load(Relaxed) == c { !BIN_SORT_ASC.load(Relaxed) } else { c != 2 && c != 3 }; // dates and sizes start big
+                    BIN_SORT_COL.store(c, Relaxed);
+                    BIN_SORT_ASC.store(asc, Relaxed);
                     ALL.with_borrow_mut(|v| sort(v, c, asc));
                     apply(h);
                     InvalidateRect(put(list, LVM_GETHEADER, 0, 0) as HWND, ptr::null(), 0);
@@ -116,7 +126,7 @@ pub(super) unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
                     if get(Action::ExplorerRefresh).matches(mods, vk) {
                         reload(h);
                     } else if get(Action::ExplorerSearch).matches(mods, vk) {
-                        SetFocus(EDIT.get());
+                        if visible() { crate::search_focus(); } else { SetFocus(EDIT.get()); }
                     } else {
                         match vk {
                             0x2E => command(h, DELETE),
@@ -141,7 +151,15 @@ pub(super) unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
             }
             0
         }
-        WM_DESTROY => { PostQuitMessage(0); 0 }
+        WM_DESTROY => {
+            drop_big_icon();
+            let face = EDIT_FONT.replace(0);
+            if face != 0 { DeleteObject(face as _); }
+            for face in FONTS.replace([0; 4]) { if face != 0 { DeleteObject(face as _); } }
+            if GetWindowLongW(h, GWL_STYLE) as u32 & WS_CHILD == 0 { PostQuitMessage(0); }
+            else { super::embedded::closed(); }
+            0
+        }
         _ => DefWindowProcW(h, m, wp, lp),
     }
 }

@@ -7,16 +7,32 @@ use std::{cell::{Cell, RefCell}, collections::HashMap, path::Path};
 use windows_sys::Win32::{Graphics::Gdi::*, System::SystemInformation::GetTickCount64};
 
 mod frame;
+pub(crate) mod confirm;
+mod caption;
+pub(crate) use caption::caption_message;
+pub(crate) mod look;
+pub(crate) mod preferences;
+mod detail_hit;
+use detail_hit::*;
+pub(crate) use detail_hit::drop_item;
+mod rename_selection;
+pub(crate) use rename_selection::{paint_hint, paint_selection, paint_edit_selection, selection_changed};
 mod thumb_rename;
 mod list_draw;
 mod groups;
 mod columns;
 mod marquee;
+mod scrollbar;
 mod list_proc;
 mod layout;
 mod paint;
+pub(crate) mod tint;
+mod picker;
 mod status;
+pub(crate) use status::copy_result;
+pub(crate) use status::theme_click;
 mod tips;
+pub(crate) mod toolbar;
 mod chrome;
 mod nav_pins;
 mod drives;
@@ -53,18 +69,11 @@ pub(crate) use nav_layout::*;
 pub(crate) use nav_paint::*;
 pub(crate) use chrome::proc;
 
-// The colours come from the WinRust style the topbar gear picks (normal, terminal, dock, tiling): the same palette as the bar.
-pub use winrust_common::style::{pal, ui_face};
-// sunk surfaces: darker than the window on the dark styles, white on the light one
-// a background the user picked is used as is: darkened, a white one turned grey (#355)
-pub(crate) fn own_bg() -> bool { winrust_common::style::custom_colors().is_some_and(|c| c[0] != u32::MAX) }
-pub fn listbg() -> u32 { if own_bg() { pal().bg } else if winrust_common::style::style().light() { winrust_common::style::card() } else { mix(pal().bg, 0, 0.22) } }
-pub fn pill() -> u32 { if own_bg() { mix(pal().bg, pal().text, 0.06) } else if winrust_common::style::style().light() { mix(pal().bg, pal().text, 0.06) } else { mix(pal().bg, 0, 0.35) } }
+pub use look::{listbg, pal, pill, ui_face};
+pub(crate) use look::{backdrop, light, square};
 pub fn off() -> u32 { mix(pal().dim, pal().bg, 0.45) }
 
-pub const CHROME_H: i32 = 88;
-pub const STATUS_H: i32 = 26;
-pub(crate) const LIST_MARGIN: i32 = 32; // before Name and after Size, inside the scrollbar
+pub(crate) use look::{CHROME_H, LIST_MARGIN, STATUS_H};
 
 pub(crate) const WM_MOUSELEAVE: u32 = 0x02A3; // not exported under the enabled features
 
@@ -80,6 +89,7 @@ pub(crate) const PLUS: i32 = 7;
 pub(crate) const MORE: i32 = 8; // the folder menu
 pub(crate) const NEW: i32 = 9; // the New button with its drop-down
 pub(crate) const SCOPE: i32 = 20; // search scope chip inside the address pill
+pub(crate) const DUAL: i32 = 17;
 pub(crate) const SIDE: i32 = 16; // the details pane on / off
 pub(crate) const CMD: i32 = 30; // + 0..7: cut, copy, paste, rename, delete (Windows 11 command buttons), PowerShell, PowerShell as administrator
 pub(crate) const CMD_GLYPHS: [&str; 7] = ["\u{E8C6}", "\u{E8C8}", "\u{E77F}", "\u{E8AC}", "\u{E74D}", "\u{E756}", "\u{E7EF}"];
@@ -109,9 +119,11 @@ pub fn search_query() -> Option<String> { SEARCHING.with_borrow(|q| q.clone()) }
 pub(crate) fn search_scope() -> crate::finding::SearchScope { SEARCH_SCOPE.get() }
 pub(crate) fn set_search_scope(s: crate::finding::SearchScope) { SEARCH_SCOPE.set(s); }
 
-pub(crate) unsafe fn scope_chip_metrics(chrome: HWND, dir: &Path) -> Option<(String, i32)> {
-    if !(asking() || searching()) { return None; }
-    let label = crate::finding::scope_chip_label(search_scope(), dir);
+pub(crate) unsafe fn scope_chip_metrics(chrome: HWND, dir: &Path, available: i32) -> Option<(String, i32)> {
+    if !(asking() || searching() || crate::recycle::filtering()) { return None; }
+    // The bin has one fixed, local scope.
+    let label = if crate::recycle::visible() { crate::recycle::title().to_owned() }
+        else { crate::finding::scope_chip_label(search_scope(), dir) };
     let dc = GetDC(chrome);
     if dc.is_null() { return None; }
     let f = font(12, 400, ui_face()) as HFONT;
@@ -121,7 +133,9 @@ pub(crate) unsafe fn scope_chip_metrics(chrome: HWND, dir: &Path) -> Option<(Str
     SelectObject(dc, of);
     DeleteObject(f);
     ReleaseDC(chrome, dc);
-    Some((label, (tr.right + sc(18)).min(sc(150))))
+    let width = (tr.right + sc(18)).min(sc(150));
+    // Address icon + a useful typing area + gap. Omit the chip first in a narrow pane.
+    (available >= width + sc(176)).then_some((label, width))
 }
 
 /// Folder of the path part `i` of the address pill.
@@ -131,6 +145,7 @@ pub(crate) fn crumb_at(x: i32, y: i32) -> Option<usize> { CRUMBS.with_borrow(|c|
 
 /// Path parts with the folder each one opens: C:\Users\me -> [("C:", C:\), ("Users", C:\Users), ("me", C:\Users\me)].
 pub(crate) fn crumbs_of(dir: &Path) -> Vec<(String, PathBuf)> {
+    if dir == Path::new(BIN) { return vec![(crate::recycle::title().into(), dir.to_path_buf())]; }
     if this_pc(dir) { return vec![(pc_label().into(), dir.to_path_buf())]; }
     let mut acc = PathBuf::new();
     dir.components().filter_map(|c| {
@@ -196,7 +211,7 @@ pub(crate) fn mix(a: u32, b: u32, t: f32) -> u32 {
 /// off it is simply the target value (no frames scheduled).
 pub(crate) fn hv(key: i32, on: bool) -> f32 {
     let target = if on { 1.0 } else { 0.0 };
-    if !winrust_common::motion::enabled() {
+    if look::COMPACT || !winrust_common::motion::enabled() {
         return target;
     }
     let t = now();
@@ -213,7 +228,7 @@ pub(crate) fn hv(key: i32, on: bool) -> f32 {
 
 /// 1.0 right after a click, easing to 0 over 320 ms. No flash when Windows' animation effects are off.
 pub(crate) fn press_t(key: i32) -> f32 {
-    if !winrust_common::motion::enabled() {
+    if look::COMPACT || !winrust_common::motion::enabled() {
         return 0.0;
     }
     let (k, t0) = PRESS.get();
@@ -235,5 +250,6 @@ pub(crate) fn hover_amt(key: i32, on: bool) -> f32 { hv(key, on) }
 pub(crate) fn press_amt(key: i32) -> f32 { press_t(key) }
 
 pub fn font(px: i32, weight: i32, face: &str) -> isize {
+    let px = if look::COMPACT && face == ui_face() { look::FONT } else { px };
     unsafe { CreateFontW(-sc(px), 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 5, 0, w(face).as_ptr()) as isize }
 }

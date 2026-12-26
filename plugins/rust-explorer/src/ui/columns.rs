@@ -82,7 +82,9 @@ pub(crate) unsafe fn fit_browser_columns_w(list: HWND, client_width: i32) {
         want = [1, 2, 3].map(|k| SendMessageW(list, LVM_GETCOLUMNWIDTH, k, 0) as i32);
         min = want;
     }
-    let widths = column_widths(columns_right(client_width), want, min, sc(200));
+    let widths = if names_only() {
+        [columns_right(client_width),0,0,0]
+    } else { column_widths(columns_right(client_width), want, min, sc(200)) };
     let cur: [i32; 4] = [0, 1, 2, 3].map(|k| SendMessageW(list, LVM_GETCOLUMNWIDTH, k, 0) as i32);
     if widths == cur { return; }
     // all changed widths at once, then one complete repaint: a drag or a folder-size arrival never paints a column
@@ -124,6 +126,10 @@ pub(crate) fn resized(cur: [i32; 4], mins: [i32; 4], k: usize, target: i32) -> O
     Some(next)
 }
 
+fn names_only() -> bool {
+    crate::menus::quicknav::enabled() && !desk() && !searching() && !crate::recycle::visible()
+}
+
 /// The list is wide enough for every column minimum, so the user can resize the columns.
 pub(crate) unsafe fn columns_resizable(list: HWND) -> bool {
     let mut cr: RECT = std::mem::zeroed();
@@ -134,7 +140,7 @@ pub(crate) unsafe fn columns_resizable(list: HWND) -> bool {
 
 /// Applies a divider drag on the list: column `k` goes to `target` px within the limits (see `resized`).
 pub unsafe fn resize_column(list: HWND, k: usize, target: i32) {
-    if k > 2 || !columns_resizable(list) { return; }
+    if names_only() || k > 2 || !columns_resizable(list) { return; }
     let mut cr: RECT = std::mem::zeroed();
     GetClientRect(list, &mut cr);
     let min_name = sc(200);
@@ -152,10 +158,15 @@ pub unsafe fn resize_column(list: HWND, k: usize, target: i32) {
 /// stay (a sort, or a reload of the same folder); without it they fit the content again (another folder, another
 /// style). Call after a load, a search, a sort, or a style / DPI change.
 pub unsafe fn measure_columns(list: HWND, keep: bool) {
+    if names_only() {
+        fit_browser_columns(list);
+        return;
+    }
     let hdr = SendMessageW(list, LVM_GETHEADER, 0, 0) as HWND;
     if hdr.is_null() { return; }
     let dc = GetDC(list);
-    let (f_reg, f_bold) = (list_fonts().1 as HFONT, font(13, 600, ui_face()) as HFONT); // the detail font is cached
+    let f_reg = list_fonts().1 as HFONT;
+    let f_bold = if look::COMPACT { f_reg } else { font(13, 600, ui_face()) as HFONT };
     let search = searching();
     let drives = ST.with_borrow(|st| this_pc(&st.dir)) && !search;
     let sorted = if drives { 4 } else { SORT_COL.load(Relaxed).min(3) }; // This PC draws no sort arrow
@@ -187,7 +198,8 @@ pub unsafe fn measure_columns(list: HWND, keep: bool) {
                 fit(1, &drive_text(&r.name, 2), 18);
                 fit(2, &drive_text(&r.name, 3), 24);
             } else {
-                fit(0, &friendly_date_in(date_text(r.time), &days), 18);
+                let date = date_text(r.time);
+                fit(0, &if look::COMPACT { date } else { friendly_date_in(date, &days) }, 18);
                 let kind = if search && Path::new(&r.name).is_absolute() {
                     Path::new(&r.name).parent().map_or(String::new(), |p| p.to_string_lossy().into_owned())
                 } else { type_text(&r.name, r.dir) };
@@ -198,10 +210,10 @@ pub unsafe fn measure_columns(list: HWND, keep: bool) {
     });
     SelectObject(dc, old);
     ReleaseDC(list, dc);
-    DeleteObject(f_bold as HGDIOBJ);
-    let prev = COL_W.with(|c| c.get());
+    if !look::COMPACT { DeleteObject(f_bold as HGDIOBJ); }
+    let prev = if keep { COL_W.get() } else { preferences::columns() };
     COL_MIN.set(min);
-    COL_W.set(if keep { [prev[0].max(min[0]), prev[1].max(min[1]), prev[2].max(min[2])] } else { min });
+    COL_W.set(std::array::from_fn(|i| prev[i].max(min[i])));
     fit_browser_columns(list);
 }
 

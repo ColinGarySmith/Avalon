@@ -292,6 +292,7 @@ mod tip_tests {
         assert_eq!(tip_text(RELOAD), "Обновить");
         assert_eq!(tip_text(NEW), "Создать");
         assert_eq!(tip_text(SEARCH), "Поиск");
+        assert_eq!(tip_text(DUAL), viewmode::dual_title());
         assert_eq!(tip_text(VIEW), "Просмотр");
         assert_eq!(tip_text(SIDE), "Панель сведений");
         assert_eq!(tip_text(MORE), "Меню папки");
@@ -323,12 +324,20 @@ mod tip_tests {
 
     #[test]
     fn toolbar_keys_map_to_their_boxes() {
-        let l = layout(1200, 1);
+        set_dpi(96);
+        ST.with_borrow_mut(|st| st.dir = PathBuf::from(r"C:\Users"));
+        let l = layout_with_toolbar(sc(1200), 1, toolbar::Toolbar::parse("paste, cut"));
         let box_of = |r: Option<RECT>| r.map(|r| (r.left, r.top, r.right, r.bottom));
         assert_eq!(box_of(key_rect(&l, BACK)), box_of(Some(l.back)));
         assert_eq!(box_of(key_rect(&l, NEW)), box_of(Some(l.new)));
+        assert_eq!(box_of(key_rect(&l, DUAL)), box_of(Some(l.dual)));
+        assert_eq!(hit(&l, l.dual.left, l.dual.top), DUAL);
         assert_eq!(box_of(key_rect(&l, MORE)), box_of(Some(l.more)));
-        assert_eq!(box_of(key_rect(&l, CMD + 2)), box_of(l.cmds.get(2).copied()));
+        assert_eq!(box_of(key_rect(&l, CMD + 2)), box_of(l.cmds.first().copied()));
+        assert_eq!(box_of(key_rect(&l, CMD + 1)), None, "hidden Copy has no tooltip target");
+        let empty = layout_with_toolbar(sc(1200), 1, toolbar::Toolbar::parse("none"));
+        assert!(empty.cmds.is_empty() && empty.pill.left >= empty.new.right);
+        assert!(key_rect(&empty, CMD).is_none());
         assert_eq!(box_of(key_rect(&l, TAB)), None);
         assert_eq!(box_of(key_rect(&l, CMD_END)), None);
     }
@@ -365,7 +374,11 @@ mod new_button_tests {
     #[test]
     fn new_button_sits_between_reload_and_the_command_buttons() {
         set_dpi(96);
+        let layout = |width, tabs| layout_with_toolbar(width, tabs, toolbar::Toolbar::default());
         ST.with_borrow_mut(|st| st.dir = PathBuf::from(r"C:\Users"));
+        let narrow = layout(sc(350), 1);
+        assert!(narrow.pill.right - narrow.pill.left >= sc(120));
+        assert!(narrow.view.right <= narrow.dual.left && narrow.dual.right <= narrow.side.left);
         let l = layout(sc(900), 1);
         assert!(l.new.right > l.new.left, "the New button is shown in a folder");
         assert!(l.new.left >= l.reload.right);

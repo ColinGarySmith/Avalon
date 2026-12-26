@@ -130,6 +130,11 @@ pub(super) unsafe fn draw_start_footer(dc: HDC, w: i32, h: i32, f_glyph: HFONT, 
     }
     SelectObject(dc, f_small);
     let note = NOTE.with_borrow(|n| n.clone());
+    if crate::shell_preview::active() && note.is_empty() {
+        let keys = t!("↑/↓ Выбор   Enter Открыть   Esc Закрыть", "↑/↓ Select   Enter Open   Esc Close");
+        text(dc, keys, r(24, h - 52, w - 24, h - 12), pal().dim, DT_LEFT);
+        return;
+    }
     let hint = if let Some(Act::Power(p)) = over {
         match p {
             0 => t!("Блокировка", "Lock", ja: "ロック", pt: "Bloquear", zh: "锁屏", es: "Bloquear", de: "Sperren", fr: "Verrouiller", tr: "Kilitle", tw: "鎖定", uk: "Блокування"),

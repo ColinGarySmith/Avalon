@@ -104,15 +104,18 @@ mod deflate;
 mod huffman;
 mod inflate;
 mod read;
+mod seven;
+mod time;
 mod write;
 #[cfg(test)]
 use deflate::{deflate, CHUNK};
 #[cfg(test)]
 use inflate::{copy_match, inflate};
-pub use read::{list_dir, split_zip, dos_to_filetime, extract, extract_some, extract_some_with};
-pub use write::{Prepared, prepare, Writer, dos_time};
+pub use read::{list_dir, split_zip, extract, extract_some, extract_some_with};
+pub use write::{Prepared, prepare, Writer};
+pub use time::{dos_time, dos_to_filetime};
 #[cfg(test)]
-use write::{set_mtime};
+use time::set_mtime;
 #[cfg(test)]
 use read::{CP437_HIGH, decode_name, safe_path};
 

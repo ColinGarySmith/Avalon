@@ -14,6 +14,16 @@ pub unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
         layout(r.right, ST.with(|c| c.try_borrow().map_or(1, |s| s.tabs.len())))
     };
     match m {
+        WM_MOUSEACTIVATE if crate::progress::active() => {
+            // WM_MOUSEACTIVATE carries screen coordinates only through GetMessagePos.
+            let pos = GetMessagePos();
+            let mut pt = POINT { x: pos as i16 as i32, y: (pos >> 16) as i16 as i32 };
+            let mut r = RECT::default();
+            ScreenToClient(h, &mut pt);
+            GetClientRect(h, &mut r);
+            if inside(&crate::progress::tab_rect(r.right), pt.x, pt.y) { return MA_NOACTIVATE as isize; }
+            return DefWindowProcW(h, m, wp, lp);
+        }
         WM_PAINT => paint_chrome(h),
         WM_ERASEBKGND => return 1,
         WM_SIZE => { hide_tip(h); place_edit(h); InvalidateRect(h, ptr::null(), 0); } // the pill and the tabs re-flow: repaint it all
@@ -57,7 +67,11 @@ pub unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                 }
             }
             let l = layout_now();
-            let k = match hit(&l, x, y) { NONE => crumb_at(x, y).map_or(NONE, |i| CRUMB + i as i32), k => k };
+            let k = match hit(&l, x, y) {
+                NONE => crumb_at(x, y).map_or(NONE, |i| CRUMB + i as i32),
+                k if disabled(k) && !(BIN_ACTION..BIN_ACTION + 4).contains(&k) => NONE,
+                k => k,
+            };
             let mut tme = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 };
             TrackMouseEvent(&mut tme);
             if HOT.replace(k) != k {
@@ -74,13 +88,31 @@ pub unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
         WM_LBUTTONDOWN | WM_MBUTTONDOWN => {
             hide_tip(h);
             let l = layout_now();
+            if crate::progress::active() {
+                let mut bounds = RECT::default();
+                GetClientRect(h, &mut bounds);
+                if inside(&crate::progress::tab_rect(bounds.right), x, y) {
+                    if m == WM_LBUTTONDOWN { crate::progress::toggle_tab(); }
+                    return 0;
+                }
+                crate::progress::dismiss_tab();
+            }
             let k = hit(&l, x, y);
+            if disabled(k) { return 0; }
+            if crate::recycle::visible() && (k == MORE || (BIN_ACTION..BIN_ACTION + 4).contains(&k)) {
+                if m == WM_LBUTTONDOWN { crate::recycle::bar_action((k - BIN_ACTION).try_into().ok()); }
+                return 0;
+            }
             if k == NONE {
                 if let Some(i) = crumb_at(x, y) {
                     PRESS.set((CRUMB + i as i32, now()));
-                    PostMessageW(GetParent(h), WM_UI, 21, i as isize); // a path part: go there
+                    SendMessageW(GetParent(h), WM_UI, 21, i as isize); // a path part: go there
                 } else if inside(&l.pill, x, y) {
                     // the rest of the pill: type a path (or refine the active search)
+                    if crate::recycle::filtering() {
+                        crate::edits::search_focus();
+                        return 0;
+                    }
                     if searching() {
                         set_asking(true);
                         crate::edits::update_search_hint();
@@ -101,11 +133,14 @@ pub unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                 SetCapture(h);
             }
             let (act, idx) = match k {
-                k if (CMD..CMD_END).contains(&k) => (k as usize - CMD as usize + 10, 0), NEW => (24, 0), BACK => (4, 0), FWD => (5, 0), UP => (6, 0), RELOAD => (7, 0), SEARCH => (9, 0), VIEW => (8, 0), MORE => (23, 0), SCOPE => (25, 0), SIDE => (26, 0), PLUS => (3, 0),
+                k if (CMD..CMD_END).contains(&k) => (k as usize - CMD as usize + 10, 0), NEW => (24, 0), BACK => (4, 0), FWD => (5, 0), UP => (6, 0), RELOAD => (7, 0), SEARCH => (9, 0), VIEW => (8, 0), MORE => (23, 0), SCOPE => (25, 0), DUAL => (30, 0), SIDE => (26, 0), PLUS => (3, 0),
                 k if k >= CLOSE => (2, (k - CLOSE) as isize),
                 k => (if m == WM_MBUTTONDOWN { 2 } else { 1 }, (k - TAB) as isize), // middle click on a tab closes it
             };
-            PostMessageW(GetParent(h), WM_UI, act, idx);
+            if k == PLUS {
+                // Copy the preview before focus changes can dismiss the cascade.
+                SendMessageW(GetParent(h), WM_UI, act, idx);
+            } else { PostMessageW(GetParent(h), WM_UI, act, idx); }
         }
         WM_LBUTTONUP => {
             if let Some(d) = TABDRAG.take() {
@@ -156,8 +191,20 @@ pub unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
         WM_RBUTTONUP => {
             // unused toolbar space (not a button, a tab or the address pill): the current folder's own menu
             let l = layout_now();
-            if y >= sc(40) && hit(&l, x, y) == NONE && !inside(&l.pill, x, y) {
+            let key = hit(&l, x, y);
+            if disabled(key) { return 0; }
+            if (CMD..CMD_END).contains(&key) {
+                super::toolbar::context(h, key);
+            } else if y >= sc(40) && key == NONE && !inside(&l.pill, x, y) {
                 PostMessageW(GetParent(h), WM_UI, 23, 0);
+            }
+        }
+        WM_COMMAND if (wp >> 16) == 0x0300 && asking() => { // EN_CHANGE
+            let edit = lp as HWND;
+            InvalidateRect(edit, ptr::null(), 0);
+            if crate::recycle::visible() {
+                crate::recycle::filter(crate::edits::read_edit(edit));
+                InvalidateRect(h, ptr::null(), 0);
             }
         }
         WM_COMMAND if (wp >> 16) == 0x0100 || (wp >> 16) == 0x0200 => {
@@ -165,7 +212,7 @@ pub unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
             ShowWindow(lp as HWND, if (wp >> 16) == 0x0100 { SW_SHOW } else { SW_HIDE });
             if (wp >> 16) == 0x0200 {
                 set_asking(false); // left without a search: the box is an address again
-                SendMessageW(lp as HWND, 0x1501, 0, w("").as_ptr() as isize); // EM_SETCUEBANNER: no hint
+                if !look::COMPACT { SendMessageW(lp as HWND, 0x1501, 0, w("").as_ptr() as isize); } // EM_SETCUEBANNER: no hint
             }
             InvalidateRect(h, ptr::null(), 0);
         }

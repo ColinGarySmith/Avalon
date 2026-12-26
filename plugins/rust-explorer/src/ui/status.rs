@@ -2,12 +2,17 @@
 use super::*;
 use winrust_common::{tf};
 
+thread_local! { static COPY_ERROR: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) }; }
+
+pub(crate) fn copy_result(error: Option<String>) { COPY_ERROR.set(error); }
+
 /// Item / selection counts and the sort order, along the bottom edge.
 pub unsafe fn paint_status(h: HWND) {
     let mut ps: PAINTSTRUCT = std::mem::zeroed();
     let dc = BeginPaint(h, &mut ps);
     let mut cr: RECT = std::mem::zeroed();
     GetClientRect(h, &mut cr);
+    crate::panes::paint_divider(dc, &mut cr);
     // The window paints the left margin. The list and its header paint the right one, before the scrollbar.
     let (top, bottom) = (sc(CHROME_H), cr.bottom - sc(STATUS_H));
     let nav = NAVWND.get() as HWND;
@@ -29,7 +34,7 @@ pub unsafe fn paint_status(h: HWND) {
         if !hdr.is_null() && IsWindowVisible(hdr) != 0 && GetClientRect(hdr, &mut hr) != 0 && hr.bottom > 0 {
             let hg = rc(nw, top, right, (top + hr.bottom).min(bottom));
             fill(dc, hg, pal().bg, 0);
-            winrust_common::style::backdrop(dc, hg, sc(100) as f32 / 100.0);
+            backdrop(dc, hg);
         }
         // the drag box of a margin drag also covers the margin strip between the pane and the list
         if let Some(mr) = marquee_rect_for(list) {
@@ -40,10 +45,10 @@ pub unsafe fn paint_status(h: HWND) {
     }
 
     let strip = rc(0, cr.bottom - sc(STATUS_H), cr.right, cr.bottom);
-    let bg = CreateSolidBrush(pal().bg);
+    let bg = CreateSolidBrush(if look::COMPACT { look::roles().status } else { pal().bg });
     FillRect(dc, &strip, bg);
     DeleteObject(bg);
-    winrust_common::style::backdrop(dc, strip, sc(100) as f32 / 100.0);
+    backdrop(dc, strip);
     fill(dc, rc(0, strip.top, cr.right, strip.top + 1), pal().line, 0); // hairline above the status line
     let snap = ST.with(|c| {
         c.try_borrow().ok().map(|s| {
@@ -62,25 +67,33 @@ pub unsafe fn paint_status(h: HWND) {
     });
     if let Some((n, sel, bytes, drives)) = snap {
         let selected = |s: usize| tf!("выбрано: {}", "{} selected", ja: "{} 個選択", pt: "{} selecionado(s)", zh: "已选择 {} 项", es: "{} seleccionados", de: "{} ausgewählt", fr: "{} élément(s) sélectionné(s)", tr: "{} seçili", tw: "已選取 {} 個項目", uk: "вибрано: {}", s);
-        let left = match (sel, bytes) {
+        let left = if crate::recycle::visible() { items_text(crate::recycle::count()) } else { match (sel, bytes) {
             (0, _) => items_text(n),
             (s, 0) => format!("{}  \u{00B7}  {}", items_text(n), selected(s)),
             (s, b) => format!("{}  \u{00B7}  {}  \u{00B7}  {}", items_text(n), selected(s), size_text(b)),
-        };
-        let left = crate::jobs::status_text().unwrap_or(left); // a copy, packing or unpacking in progress
+        } };
+        let left = crate::jobs::status_text().or_else(|| COPY_ERROR.with_borrow(Clone::clone)).unwrap_or(left); // a copy, packing or unpacking in progress
         let by = [
             t!("Имя", "Name", ja: "名前", pt: "Nome", zh: "名称", es: "Nombre", fr: "Nom", tr: "Ad", tw: "名稱", ko: "이름", uk: "Ім'я"),
             t!("Дата", "Date", ja: "日付", pt: "Data", zh: "日期", es: "Fecha", de: "Datum", tr: "Tarih", tw: "日期", ko: "날짜", uk: "Дата"),
             t!("Тип", "Type", ja: "種類", pt: "Tipo", zh: "类型", es: "Tipo", de: "Typ", tr: "Tür", tw: "類型", ko: "유형", uk: "Тип"),
             t!("Размер", "Size", ja: "サイズ", pt: "Tamanho", zh: "大小", es: "Tamaño", de: "Größe", fr: "Taille", tr: "Boyut", tw: "大小", ko: "크기", uk: "Розмір"),
         ][SORT_COL.load(Relaxed).min(3)];
-        let right = format!("{by} {}", if SORT_ASC.load(Relaxed) { "\u{2191}" } else { "\u{2193}" });
+        let right = if crate::recycle::visible() { String::new() } else { format!("{by} {}", if SORT_ASC.load(Relaxed) { "\u{2191}" } else { "\u{2193}" }) };
         let f = font(12, 400, ui_face()) as HFONT;
         let of = SelectObject(dc, f);
         SetBkMode(dc, TRANSPARENT as i32);
-        text(dc, &left, rc(strip.left + sc(14), strip.top, strip.right / 2, strip.bottom), pal().dim, DT_LEFT);
-        if !drives {
-            text(dc, &right, rc(strip.right / 2, strip.top, strip.right - sc(14), strip.bottom), pal().dim, DT_RIGHT);
+        text(dc, &left, rc(strip.left + sc(14), strip.top, (strip.right / 2).min(picker_rect(strip).left), strip.bottom), pal().dim, DT_LEFT);
+        let picker = picker_rect(strip);
+        if look::COMPACT {
+            let (i, level) = preferences::colours();
+            let label = format!("{}  {level}%  ▴", winrust_common::style::phosphor::NAMES[i]);
+            fill(dc, rc(picker.left, strip.top + sc(4), picker.left + 1, strip.bottom - sc(4)), pal().line, 0);
+            text(dc, &label, picker, pal().text, DT_CENTER);
+        }
+        if !drives && (!look::COMPACT || strip.right > sc(600)) {
+            let end = if look::COMPACT { picker.left } else { strip.right };
+            text(dc, &right, rc(strip.right / 2, strip.top, end - sc(14), strip.bottom), pal().dim, DT_RIGHT);
         }
         SelectObject(dc, of);
         DeleteObject(f);
@@ -93,4 +106,21 @@ pub unsafe fn status_dirty(h: HWND) {
     GetClientRect(h, &mut cr);
     let strip = rc(0, cr.bottom - sc(STATUS_H), cr.right, cr.bottom);
     InvalidateRect(h, &strip, 0);
+}
+
+fn picker_rect(strip: RECT) -> RECT {
+    rc((strip.right - sc(174)).max(0), strip.top, strip.right, strip.bottom)
+}
+
+pub(crate) unsafe fn theme_click(h: HWND, lp: LPARAM) -> bool {
+    if !look::COMPACT { return false; }
+    let mut cr: RECT = std::mem::zeroed();
+    GetClientRect(h, &mut cr);
+    cr.right = crate::panes::width(cr.right);
+    cr.top = cr.bottom - sc(STATUS_H);
+    let r = picker_rect(cr);
+    let point = POINT { x: lp as i16 as i32, y: (lp >> 16) as i16 as i32 };
+    if PtInRect(&r, point) == 0 { return false; }
+    super::picker::open(h, r);
+    true
 }

@@ -49,3 +49,13 @@ pub(crate) unsafe fn toggle_fullscreen(h: HWND) { unsafe {
         SetWindowPos(h, ptr::null_mut(), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
     }
 }}
+
+/// Win10 can deliver wheel input to the focused edit or frame instead of the hovered list.
+pub(crate) unsafe fn route_wheel(msg: &MSG, list: HWND) -> bool {
+    if msg.hwnd == list || msg.wParam & 8 != 0 || !ui::over_list_area(list, msg.lParam) { return false; }
+    let target = WindowFromPoint(POINT { x: msg.lParam as i16 as i32, y: (msg.lParam >> 16) as i16 as i32 });
+    if target != list && IsChild(list, target) == 0 && target != GetParent(list) { return false; }
+    if IsWindowEnabled(GetAncestor(list, GA_ROOT)) == 0 { return false; }
+    SendMessageW(list, WM_MOUSEWHEEL, msg.wParam, msg.lParam);
+    true
+}

@@ -131,6 +131,16 @@ pub(super) fn copy_now(from: &[PathBuf], to: &Path, then_delete: bool, p: &Progr
     }
     p.total_files.store(entries.iter().filter(|e| e.2.is_some()).count() as u64, Relaxed);
     p.total_bytes.store(entries.iter().filter_map(|e| e.2).sum(), Relaxed);
+    // Keep the normal Windows copier for moves, trees and files with extra streams.
+    if let (false, [(src, rel, Some(size))]) = (then_delete, entries.as_slice()) {
+        let dst = to.join(rel);
+        if let Some(result) = super::smb::transfer(src, &dst, *size, p) {
+            if p.cancelled() && result.is_err() { return Ok(Copied::Cancelled); }
+            result.map_err(|e| format!("{}: {e}", dst.display()))?;
+            p.files.fetch_add(1, Relaxed);
+            return Ok(Copied::Done(tops));
+        }
+    }
     for (_, rel, size) in &entries {
         if !p.wait() {
             rollback_tops(&tops);

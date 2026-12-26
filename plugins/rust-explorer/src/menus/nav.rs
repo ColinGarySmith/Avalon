@@ -51,7 +51,7 @@ fn shell_nav_menu(h: HWND, path: &Path, pinned: bool, onedrive: Option<(u32, &st
     let mut extra = vec![];
     if pinned { extra.push((MENU_PIN, pins::Action::Unpin.label())); }
     extra.extend(onedrive);
-    sh::show(h, &paths, &extra, (!extra.is_empty()).then_some(at), false)
+    sh::show(h, &paths, &extra, Some(at), false)
 }
 
 fn open_nav(h: HWND, path: &Path) {
@@ -67,31 +67,22 @@ pub(crate) fn nav_menu(h: HWND, path: PathBuf, pinned_row: bool, row: usize, at:
     } else if row == ui::HOME_ROW && ui::onedrive_hidden() && ui::onedrive().is_some() {
         Some((MENU_SHOW_ONEDRIVE, t!("Показать OneDrive в быстром доступе", "Show OneDrive in Quick access", ja: "OneDrive をクイック アクセスに表示する", pt: "Mostrar o OneDrive no Acesso rápido", zh: "在快速访问中显示 OneDrive", es: "Mostrar OneDrive en Acceso rápido", de: "OneDrive im Schnellzugriff anzeigen", fr: "Afficher OneDrive dans l’accès rapide", tr: "OneDrive’ı hızlı erişimde göster", tw: "在快速存取中顯示 OneDrive", uk: "Показати OneDrive у швидкому доступі")))
     } else { None };
-    // Windows' menu waits for every extension it has. Ours shows at once; Shift asks the Shell for its extended verbs.
-    let picked = if unsafe { GetKeyState(0x10) } < 0 {
-        shell_nav_menu(h, &path, pinned_row, onedrive, at)
-    } else {
-        match quick_nav_menu(h, &path, pinned_row, onedrive, at) {
-            0 => return,
-            MENU_MORE => shell_nav_menu(h, &path, pinned_row, onedrive, at),
-            id => Ok(sh::MenuChoice::Custom(id)),
-        }
+    let picked = match quick_nav_menu(h, &path, pinned_row, onedrive, at) {
+        0 => return,
+        MENU_MORE => shell_nav_menu(h, &path, pinned_row, onedrive, at),
+        id => Ok(sh::MenuChoice::Custom(id)),
     };
     match picked {
         Ok(sh::MenuChoice::Custom(MENU_OPEN)) => open_nav(h, &path),
         Ok(sh::MenuChoice::Custom(MENU_OPEN_TAB)) => tab_open(path.clone()),
         Ok(sh::MenuChoice::Custom(MENU_PIN)) => edit_pin(h, &path, pins::Action::Unpin),
         Ok(sh::MenuChoice::Custom(c @ (MENU_HIDE_ONEDRIVE | MENU_SHOW_ONEDRIVE))) => {
-            if let Err(e) = ui::set_onedrive_hidden(c == MENU_HIDE_ONEDRIVE) {
-                warn(h, &tf!("Не удалось сохранить быстрый доступ: {}", "Couldn't save Quick access: {}", ja: "クイック アクセスを保存できませんでした: {}", pt: "Não foi possível salvar o Acesso rápido: {}", zh: "无法保存快速访问：{}", tw: "無法儲存快速存取：{}", uk: "Не вдалося зберегти швидкий доступ: {}", e));
-            }
-            let message = pins::changed_msg(); // other windows rebuild their pane now, not only when activated
-            if message != 0 { unsafe { PostMessageW(HWND_BROADCAST, message, h as usize, 0); } }
+            change_onedrive(h, c == MENU_HIDE_ONEDRIVE);
         }
         Ok(sh::MenuChoice::Custom(MENU_COPY_PATH)) => if let Err(e) = sh::clip_text(h, &path_text(std::slice::from_ref(&path))) { warn(h, &e.message()) },
         Ok(sh::MenuChoice::Custom(MENU_TERM)) => open_term(h, &path),
         Ok(sh::MenuChoice::Custom(MENU_CMD)) => open_cmd(&path),
-        Ok(sh::MenuChoice::Custom(MENU_PROPERTIES)) => properties(&path),
+        Ok(sh::MenuChoice::Custom(MENU_PROPERTIES)) => properties(h, &path),
         Ok(_) => ui::nav_refresh(), // e.g. a drive was ejected
         Err(_) if pinned_row => unsafe {
             // The Shell may not have a menu for a disconnected folder. Its shortcut can still be removed.
@@ -103,4 +94,13 @@ pub(crate) fn nav_menu(h: HWND, path: PathBuf, pinned_row: bool, row: usize, at:
         },
         _ => {}
     }
+}
+
+
+pub(crate) fn change_onedrive(h: HWND, hide: bool) {
+    if let Err(e) = ui::set_onedrive_hidden(hide) {
+        warn(h, &tf!("Не удалось сохранить быстрый доступ: {}", "Couldn't save Quick access: {}", ja: "クイック アクセスを保存できませんでした: {}", pt: "Não foi possível salvar o Acesso rápido: {}", zh: "无法保存快速访问：{}", tw: "無法儲存快速存取：{}", uk: "Не вдалося зберегти швидкий доступ: {}", e));
+    }
+    let message = pins::changed_msg(); // other windows rebuild their pane now, not only when activated
+    if message != 0 { unsafe { PostMessageW(HWND_BROADCAST, message, h as usize, 0); } }
 }

@@ -5,6 +5,14 @@ use super::clip::ui;
 /// Starts an OLE drag of `paths`. A non-null `list` supplies the shell's default drag image; desktop icon drags
 /// pass null and draw their own live, snapped target preview.
 pub fn drag(h: *mut c_void, list: *mut c_void, paths: &[PathBuf]) -> Result<()> {
+    drag_with_effects(h, list, paths, DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK)
+}
+
+pub(crate) fn drag_copy(h: *mut c_void, list: *mut c_void, paths: &[PathBuf]) -> Result<()> {
+    drag_with_effects(h, list, paths, DROPEFFECT_COPY)
+}
+
+fn drag_with_effects(h: *mut c_void, list: *mut c_void, paths: &[PathBuf], allowed: DROPEFFECT) -> Result<()> {
     unsafe {
         let hwnd = HWND(h);
         let data: IDataObject = ui(hwnd, paths)?;
@@ -13,7 +21,7 @@ pub fn drag(h: *mut c_void, list: *mut c_void, paths: &[PathBuf]) -> Result<()> 
                 let _ = helper.InitializeFromWindow(Some(HWND(list)), None, &data);
             }
         }
-        SHDoDragDrop(Some(hwnd), &data, None, DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK)?;
+        SHDoDragDrop(Some(hwnd), &data, None, allowed)?;
         Ok(())
     }
 }

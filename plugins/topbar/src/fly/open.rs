@@ -97,8 +97,10 @@ pub(super) fn open_panel(k: Kind, catalog: Option<std::thread::JoinHandle<()>>) 
             let [ml, mt, mr, mb] = mon;
             let (sw, sh) = (mr - ml, mb - mt);
             let bh = bar_h();
-            let bar_top_y = if at_top() { mt } else { mb - bh - dock_gap() };
-            let room = if vert() { sh - sc(16) } else if at_top() { sh - bh - sc(16) } else { bar_top_y - mt - sc(16) };
+            let preview = crate::shell_preview::bar_rect();
+            let bar_top_y = preview.map_or_else(|| if at_top() { mt } else { mb - bh - dock_gap() }, |bar| bar.top);
+            let bar_bottom_y = preview.map_or(mt + bh, |bar| bar.bottom);
+            let room = if vert() { sh - sc(16) } else if at_top() { mb - bar_bottom_y - sc(16) } else { bar_top_y - mt - sc(16) };
             BAR_ROOM.set(room.max(1));
             let (w, h) = size(k);
             let (w, h) = (sc(w), sc(h));
@@ -110,7 +112,7 @@ pub(super) fn open_panel(k: Kind, catalog: Option<std::thread::JoinHandle<()>>) 
                 let bw = (br - bx).max(1);
                 let menu_x = map_coord(MENU_X.get(), sys_mon[0], sys_mon[2], ml, mr) - w / 2;
                 // Win7 Start hugs the screen's left edge; the other flyouts keep their 8 px air.
-                ml + flyout_x(k, w, sw, bx - ml, bw, i18n::style::start_left() || i18n::style::align_left(), menu_x - ml, if w7 { 0 } else { sc(8) })
+                ml + flyout_x(k, w, sw, bx - ml, bw, crate::shell_preview::active() || i18n::style::start_left() || i18n::style::align_left(), menu_x - ml, if w7 { 0 } else { sc(8) })
             };
             // min/max, not clamp: a page taller than the screen (the bar page at 150 %) made clamp panic and the menu never
             // showed on a side bar (#271)
@@ -120,7 +122,7 @@ pub(super) fn open_panel(k: Kind, catalog: Option<std::thread::JoinHandle<()>>) 
             } else if vert() {
                 (mb - sc(8) - h).max(mt + sc(8))
             } else if at_top() {
-                mt + bh + if w7 { 0 } else { sc(8) }
+                bar_bottom_y + if w7 { 0 } else { sc(8) }
             } else {
                 (bar_top_y - if w7 { 0 } else { sc(8) } - h).max(mt + sc(8))
             };
@@ -152,7 +154,7 @@ pub(super) fn open_panel(k: Kind, catalog: Option<std::thread::JoinHandle<()>>) 
             T0.set(now_ms());
             ICON_WAIT.set(false);
             if !glass {
-                let rgn = if w7 { start_region(w, h) } else { CreateRoundRectRgn(0, 0, w + 1, h + 1, rr(16), rr(16)) };
+                let rgn = if crate::shell_preview::active() { CreateRectRgn(0, 0, w, h) } else if w7 { start_region(w, h) } else { CreateRoundRectRgn(0, 0, w + 1, h + 1, rr(16), rr(16)) };
                 SetWindowRgn(hw, rgn, 1);
             }
             FH.set(hw);

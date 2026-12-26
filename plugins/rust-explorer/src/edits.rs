@@ -6,7 +6,9 @@ use super::*;
 /// F4 / Ctrl+L / Alt+D: the address box, its text selected.
 pub(super) fn address_focus() {
     let edit = ST.with_borrow(|st| st.edit);
+    ui::set_asking(false);
     unsafe {
+        if recycle::visible() { SetWindowTextW(edit, w(&address_text(&cur_dir())).as_ptr()); }
         ShowWindow(edit, SW_SHOW);
         SetFocus(edit);
     }
@@ -16,25 +18,71 @@ pub(super) fn address_focus() {
 /// Updates the address box's search cue text and width for the active search scope.
 pub(super) fn update_search_hint() {
     let (edit, tab) = ST.with_borrow(|st| (st.edit, st.tab));
-    let hint = w(&search_hint(ui::search_scope(), &cur_dir()));
-    unsafe { SendMessageW(edit, 0x1501, 1, hint.as_ptr() as isize) }; // EM_SETCUEBANNER, shown while focused too
+    if !ui::look::COMPACT {
+        let hint = w(&search_hint(ui::search_scope(), &cur_dir()));
+        unsafe { SendMessageW(edit, 0x1501, 1, hint.as_ptr() as isize) };
+    }
+    unsafe { InvalidateRect(edit, ptr::null(), 0); }
     ui::place_edit(tab);
     unsafe { InvalidateRect(tab, ptr::null(), 0) };
 }
 
-/// Address box in search mode: empty, a grey hint says what typing does (a "?" in front still works, for those used to it).
+/// Search in the address field, retaining an active bin filter for refinement.
 pub(super) fn search_focus() {
     let edit = ST.with_borrow(|st| st.edit);
     ui::set_asking(true);
     unsafe {
-        SetWindowTextW(edit, w("").as_ptr());
+        let current = recycle::query().or_else(ui::search_query).unwrap_or_default();
+        SetWindowTextW(edit, w(&current).as_ptr());
         SetFocus(edit);
+        if !current.is_empty() { SendMessageW(edit, EM_SETSEL, 0, -1); }
     }
     ui::set_asking(true); // SetFocus ran the focus handlers; the box is still taking a search
     update_search_hint();
 }
 
-/// Trace of the icon drags (%TEMP%\rx-drag.log), to find out where one stops working. Cheap: a few lines per drag.
+pub(crate) unsafe fn read_edit(edit: HWND) -> String {
+    unsafe {
+        let mut buf = vec![0u16; GetWindowTextLengthW(edit) as usize + 1];
+        let n = GetWindowTextW(edit, buf.as_mut_ptr(), buf.len() as i32).max(0) as usize;
+        String::from_utf16_lossy(&buf[..n])
+    }
+}
+
+/// Enter commits a search or opens the typed address. A bin filter is
+/// already applied live, so accepting it only transfers keyboard focus.
+pub(crate) unsafe fn submit(h: HWND, wp: WPARAM) {
+    unsafe {
+        let (edit, list) = ST.with_borrow(|st| (st.edit, st.list));
+        if recycle::visible() && ui::asking() {
+            if wp == 27 { SetWindowTextW(edit, w("").as_ptr()); }
+            recycle::focus_list();
+            return;
+        }
+        if wp == 13 {
+            let text = read_edit(edit);
+            let text = text.trim().trim_matches('"');
+            if recycle::visible() && text.starts_with('?') {
+                search_focus();
+                SetWindowTextW(edit, w(text.trim_start_matches('?')).as_ptr());
+                recycle::focus_list();
+                return;
+            }
+            let query = if ui::asking() { Some(text.trim_start_matches('?')) } else { text.strip_prefix('?') };
+            if let Some(q) = query {
+                if !q.trim().is_empty() { search(h, q.trim()); SetFocus(list); return; } // keep the query in the bar
+            } else if is_this_pc_address(text) || text.eq_ignore_ascii_case(pc_label()) {
+                load(h, THIS_PC.into());
+            } else {
+                open_path(h, PathBuf::from(text));
+            }
+        }
+        SetWindowTextW(edit, w(&address_text(&cur_dir())).as_ptr()); // also undoes a bad path / Esc
+        if recycle::visible() { recycle::focus_list(); } else { SetFocus(list); }
+    }
+}
+
+/// Trace of icon drags, a few lines per drag.
 pub(super) fn drag_log(s: &str) {
     use std::io::Write;
     let p = std::env::temp_dir().join("rx-drag.log");
@@ -62,6 +110,7 @@ pub(super) unsafe fn delete_word(h: HWND) {
 /// Rename box subclass: Ctrl+Backspace plus layered-desktop refresh while typing.
 pub(super) unsafe extern "system" fn label_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe {
+        if m == WM_PAINT && !desk() && ui::paint_selection(h) { return 0; }
         if m == WM_WINDOWPOSCHANGING && !desk() {
             ui::clamp_rename_pos(lp);
         }
@@ -78,6 +127,11 @@ pub(super) unsafe extern "system" fn label_proc(h: HWND, m: u32, wp: WPARAM, lp:
             return 1;
         }
         let r = CallWindowProcW(std::mem::transmute::<isize, WNDPROC>(LABEL_OLD.load(std::sync::atomic::Ordering::Relaxed)), h, m, wp, lp);
+        if ui::look::COMPACT && !desk() && ui::selection_changed(m, wp) && GetFocus() == h {
+            // EDIT also draws the selection directly during keyboard and mouse input.
+            use windows_sys::Win32::Graphics::Gdi::{RedrawWindow, RDW_INVALIDATE, RDW_UPDATENOW};
+            RedrawWindow(h, ptr::null(), ptr::null_mut(), RDW_INVALIDATE | RDW_UPDATENOW);
+        }
         if desk() && matches!(m, WM_CHAR | WM_KEYDOWN | WM_KEYUP | WM_PASTE | WM_CUT) { desk_alpha::request_render(ST.with_borrow(|st| st.list)); }
         r
     }
@@ -86,11 +140,27 @@ pub(super) unsafe extern "system" fn label_proc(h: HWND, m: u32, wp: WPARAM, lp:
 /// Address bar subclass: Enter / Esc go to the main window, everything else is the normal edit control.
 pub(super) unsafe extern "system" fn edit_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe {
+        if ui::look::COMPACT && m == WM_PAINT {
+            if ui::asking() && GetWindowTextLengthW(h) == 0 {
+                if recycle::visible() {
+                    ui::paint_hint(h, recycle::search_hint());
+                } else {
+                    ui::paint_hint(h, &search_hint(ui::search_scope(), &cur_dir()));
+                }
+                return 0;
+            }
+            if ui::paint_edit_selection(h) { return 0; }
+        }
         if matches!(wp, 13 | 27) && matches!(m, WM_KEYDOWN | WM_CHAR) {
-            if m == WM_KEYDOWN { PostMessageW(GetAncestor(h, GA_ROOT), WM_GO, wp, 0); }
+            if m == WM_KEYDOWN { PostMessageW(crate::panes::root(h), WM_GO, wp, 0); }
             return 0; // WM_CHAR swallowed so there is no beep
         }
         if m == WM_CHAR && wp == 0x7F { delete_word(h); return 0; }
-        CallWindowProcW(std::mem::transmute::<isize, WNDPROC>(EDIT_OLD.load(std::sync::atomic::Ordering::Relaxed)), h, m, wp, lp)
+        let result = CallWindowProcW(std::mem::transmute::<isize, WNDPROC>(EDIT_OLD.load(std::sync::atomic::Ordering::Relaxed)), h, m, wp, lp);
+        if ui::look::COMPACT && ui::selection_changed(m, wp) && GetFocus() == h {
+            use windows_sys::Win32::Graphics::Gdi::{RedrawWindow, RDW_INVALIDATE, RDW_UPDATENOW};
+            RedrawWindow(h, ptr::null(), ptr::null_mut(), RDW_INVALIDATE | RDW_UPDATENOW);
+        }
+        result
     }
 }

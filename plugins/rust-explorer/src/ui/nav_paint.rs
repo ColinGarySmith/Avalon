@@ -20,7 +20,7 @@ pub(crate) unsafe fn paint_nav(hwnd: HWND) {
     let bg = CreateSolidBrush(pal().bg);
     FillRect(dc, &cr, bg);
     DeleteObject(bg);
-    winrust_common::style::backdrop(dc, cr, sc(100) as f32 / 100.0);
+    backdrop(dc, cr);
     SetBkMode(dc, TRANSPARENT as i32);
     let (f_txt, f_head, f_glyph, f_small) = (font(13, 400, ui_face()) as HFONT, font(12, 600, ui_face()) as HFONT, font(16, 400, winrust_common::style::icon_face()) as HFONT, font(11, 400, ui_face()) as HFONT);
     let of = SelectObject(dc, f_txt);
@@ -33,19 +33,26 @@ pub(crate) unsafe fn paint_nav(hwnd: HWND) {
     let gap = NAVGAP.get().filter(|_| dragged.is_some());
     let gap_line = |dc: HDC, y: i32| fill(dc, rc(sc(24), y - sc(1), cr.right - sc(24), y + sc(1)), pal().accent, sc(1));
     NAV.with_borrow(|n| {
-        let here = n.iter().enumerate().filter(|(_, it)| !it.path.as_os_str().is_empty() && cur.starts_with(&it.path.to_string_lossy().to_lowercase())).max_by_key(|(_, it)| it.path.as_os_str().len()).map(|(i, _)| i);
+        let here = n.iter().enumerate().filter(|(i, it)| !it.path.as_os_str().is_empty() && nav_h(*i, it) != 0 && cur.starts_with(&it.path.to_string_lossy().to_lowercase())).max_by_key(|(_, it)| it.path.as_os_str().len()).map(|(i, _)| i);
         let mut y = sc(8) - NAVSCROLL.get();
         for (i, it) in n.iter().enumerate() {
+            let hgt = nav_h(i, it);
+            if hgt == 0 { continue; }
             if it.path.as_os_str().is_empty() {
                 let drop = pin_hot && i == 0; // the Quick access heading is the drop target for pinning
                 if drop { fill(dc, rc(sc(8), y, cr.right - sc(8), y + sc(NAV_HEAD)), pal().hover, sc(8)); }
                 SelectObject(dc, f_head);
                 text(dc, &it.title.to_uppercase(), rc(sc(18), y + sc(6), cr.right - sc(8), y + sc(NAV_HEAD)), if drop { pal().accent } else { pal().dim }, DT_LEFT);
+                if i == 0 && look::COMPACT {
+                    text(dc, "+", rc(cr.right - sc(32), y, cr.right - sc(6), y + sc(NAV_HEAD)), pal().text, DT_CENTER);
+                }
                 y += sc(NAV_HEAD);
                 continue;
             }
-            let hgt = nav_h(it);
-            let r = rc(sc(8), y, cr.right - sc(8), y + hgt);
+            let pad = sc(if look::COMPACT { 4 } else { 8 });
+            let label_x = sc(if look::COMPACT { 30 } else { 48 });
+            let icon_x = sc(if look::COMPACT { 14 } else { 25 });
+            let r = rc(pad, y, cr.right - pad, y + hgt);
             let (th, ta) = (hv(5000 + i as i32, hot == i as i32), hv(6000 + i as i32, here == Some(i)));
             let p = press_t(5000 + i as i32);
             if th.max(ta) > 0.01 || p > 0.0 { fill(dc, r, mix(mix(mix(pal().bg, pal().hover, th), pal().active, ta), pal().accent, 0.3 * p), sc(10)); }
@@ -57,20 +64,25 @@ pub(crate) unsafe fn paint_nav(hwnd: HWND) {
             if himl != 0 {
                 let (mut iw, mut ih) = (0, 0);
                 ImageList_GetIconSize(himl as _, &mut iw, &mut ih);
-                ImageList_Draw(himl as _, icon, dc, r.left + sc(25) - iw / 2, (line.top + line.bottom - ih) / 2, ILD_TRANSPARENT);
+                let x = r.left + icon_x - iw / 2;
+                let y = (line.top + line.bottom - ih) / 2;
+                if !look::COMPACT || !preferences::tint() || !super::tint::draw(himl as _, icon, dc, rc(x, y, x + iw, y + ih)) {
+                    ImageList_Draw(himl as _, icon, dc, x, y, ILD_TRANSPARENT);
+                }
             } else {
                 SelectObject(dc, f_glyph);
-                text(dc, it.glyph, rc(r.left + sc(10), line.top, r.left + sc(40), line.bottom), mix(pal().dim, pal().accent, ta), DT_CENTER);
+                text(dc, it.glyph, rc(r.left + icon_x - sc(9), line.top, r.left + icon_x + sc(9), line.bottom), mix(pal().dim, pal().accent, ta), DT_CENTER);
             }
             SelectObject(dc, f_txt);
-            text(dc, &it.title, rc(r.left + sc(48), line.top, r.right - sc(8), line.bottom), mix(pal().dim, pal().text, ta.max(th)), DT_LEFT);
+            text(dc, &it.title, rc(r.left + label_x, line.top, r.right - pad, line.bottom), if look::COMPACT { pal().text } else { mix(pal().dim, pal().text, ta.max(th)) }, DT_LEFT);
             if let Some((free, total)) = it.cap {
                 // usage bar like Windows' "This PC": accent, red once the drive is more than 90 % full
                 let used = 1.0 - free as f32 / total as f32;
-                let bar = rc(r.left + sc(48), y + sc(30), r.right - sc(14), y + sc(34));
+                let meter_y = sc(if look::COMPACT { 22 } else { 30 });
+                let bar = rc(r.left + label_x, y + meter_y, r.right - sc(14), y + meter_y + sc(4));
                 fill(dc, bar, mix(pal().bg, pal().text, 0.12), sc(4));
                 let fw = ((bar.right - bar.left) as f32 * used) as i32;
-                fill(dc, rc(bar.left, bar.top, bar.left + fw.max(sc(4)), bar.bottom), if used > 0.9 { winrust_common::style::BAD } else { pal().accent }, sc(4));
+                fill(dc, rc(bar.left, bar.top, bar.left + fw.max(sc(4)), bar.bottom), if used > 0.9 && !look::COMPACT { winrust_common::style::BAD } else if look::COMPACT { look::roles().capacity } else { pal().accent }, sc(4));
                 SelectObject(dc, f_small);
                 let gb = |b: u64| b as f64 / 1_073_741_824.0;
                 text(dc, &tf!("Свободно {} ГБ из {} ГБ", "{} GB free of {} GB", ja: "空き {} GB / {} GB", pt: "{} GB livres de {} GB", zh: "可用 {} GB，共 {} GB", es: "{} GB libres de {} GB", de: "{} GB frei von {} GB", fr: "{} Go libres sur {} Go", tr: "{} GB boş / {} GB", tw: "可用 {} GB，共 {} GB", uk: "Вільно {} ГБ із {} ГБ", format!("{:.0}", gb(free)), format!("{:.0}", gb(total))), rc(bar.left, bar.bottom + sc(1), r.right - sc(8), y + hgt - sc(2)), pal().dim, DT_LEFT);
@@ -149,11 +161,16 @@ pub unsafe extern "system" fn nav_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
                 GetClientRect(GetParent(h), &mut pr);
                 let new_w = ((start_w + (pt.x - start_x)) as f32 / SCALE.get().max(0.01)).round() as i32;
                 let clamped = clamp_nav_w(new_w, pr.right, SCALE.get());
-                if NAV_W_CUR.replace(clamped) != clamped && !NAV_ANIM_ON.replace(true) {
-                    timer_precise(true);
-                    NAV_ANIM_T.set(now());
-                    SetTimer(h, 5, 8, None);
-                    step_nav_anim(h);
+                if NAV_W_CUR.replace(clamped) != clamped {
+                    if look::COMPACT {
+                        NAV_W_VIS.set(clamped as f32);
+                        layout_nav_and_list(pr.right, pr.bottom);
+                    } else if !NAV_ANIM_ON.replace(true) {
+                        timer_precise(true);
+                        NAV_ANIM_T.set(now());
+                        SetTimer(h, 5, 8, None);
+                        step_nav_anim(h);
+                    }
                 }
                 return 0;
             }
@@ -217,6 +234,9 @@ pub unsafe extern "system" fn nav_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
                 SetCapture(h);
                 SetCursor(LoadCursorW(ptr::null_mut(), IDC_SIZEWE));
                 InvalidateRect(h, ptr::null(), 0);
+            } else if look::COMPACT && preferences::nav_visible(4) && preferences::nav_visible(3) && x >= nav_w_cur() - sc(32)
+                && (sc(8)..sc(8 + NAV_HEAD)).contains(&(y + NAVSCROLL.get())) {
+                crate::viewmode::add_folder(GetParent(h));
             } else if let Some(i) = nav_hit(y) {
                 PRESS.set((5000 + i as i32, now()));
                 InvalidateRect(h, ptr::null(), 0);

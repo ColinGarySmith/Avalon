@@ -4,6 +4,9 @@ version = "0.1.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 
+[features]
+shell-preview = []
+
 [dependencies]
 winrust-common = { path = "../../common", features = ["audio", "radios", "apps", "dwrite"] }
 rust-glass = { path = "../../vendor/rust-glass" } # the macOS style's Liquid Glass (liquid.rs)

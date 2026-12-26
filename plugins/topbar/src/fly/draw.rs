@@ -115,7 +115,7 @@ pub(super) unsafe fn paint(hw: HWND, k: Kind) {
         fill(dc, cr, if style().light() { mix(pal().bg, pal().dim, 0.3) } else { mix(pal().bg, pal().text, 0.12) }, sc(16));
         fill(dc, inset(cr, 1), pal().bg, sc(16));
     }
-    if !style().glass() {
+    if !style().glass() && !crate::shell_preview::active() {
         winrust_common::style::backdrop(dc, inset(cr, 1), sc(100) as f32 / 100.0); // the style's pattern; glass has its own surface
     }
     drop(_pb);

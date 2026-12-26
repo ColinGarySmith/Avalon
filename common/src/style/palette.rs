@@ -18,6 +18,16 @@ pub const fn rgb(r: u8, g: u8, b: u8) -> u32 {
     r as u32 | (g as u32) << 8 | (b as u32) << 16
 }
 
+pub const PREVIEW_PALETTE: Pal = Pal {
+    bg: rgb(16, 19, 19),
+    line: rgb(61, 73, 70),
+    hover: rgb(29, 37, 35),
+    active: rgb(39, 54, 49),
+    accent: rgb(153, 219, 189),
+    text: rgb(231, 239, 235),
+    dim: rgb(156, 174, 165),
+};
+
 /// In the order of `ALL`. Neutral, low-contrast surfaces and one restrained accent (the look of macOS / modern fintech apps).
 pub const PALS: [Pal; 11] = [
     // normal: graphite with the Apple system blue

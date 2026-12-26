@@ -57,6 +57,11 @@ pub(super) unsafe fn bg_layer(wdc: HDC, cr: RECT) -> HDC {
         bmp = replace_dc_bitmap(dc, bmp, next);
         BG.set((dc, bmp, key));
     }
+    if shell_preview::active() {
+        fill(dc, cr, p.line, 0);
+        fill(dc, RECT { left: 1, top: 1, right: cr.right - 1, bottom: h - 1 }, p.bg, 0);
+        return dc;
+    }
     if style().glass() {
         // clear glass: DWM shows its blur where the bar is black, and draws the rim
         fill(dc, cr, 0, 0);
@@ -260,6 +265,7 @@ pub(crate) unsafe fn present(hwnd: HWND, wdc: HDC, dc: HDC, bits: *mut u32, bg: 
 /// The background's alpha for the chosen bar opacity. Never 0: a layered window's fully clear pixels let clicks
 /// through, and the bar's buttons must still take them at 0 %.
 pub(crate) fn bar_alpha() -> u8 {
+    if shell_preview::active() { return 255; }
     ((255 * i18n::style::bar_opacity() as u32 / 100) as u8).max(1)
 }
 

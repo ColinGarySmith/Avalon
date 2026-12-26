@@ -141,6 +141,8 @@ actions! {
     DesktopPrev, "shell.desktop_prev", Topbar, true, (W, 0xC0), ("Предыдущий рабочий стол", "Previous desktop", "前のデスクトップ", "Área de trabalho anterior", "上一个桌面", "上一個桌面", "Попередній робочий стіл");
     ExplorerNewTab, "explorer.new_tab", Explorer, false, (C, 0x54), ("Новая вкладка", "New tab", "新しいタブ", "Nova aba", "新建标签页", "新增分頁", "Нова вкладка");
     ExplorerCloseTab, "explorer.close_tab", Explorer, false, (C, 0x57), ("Закрыть вкладку", "Close tab", "タブを閉じる", "Fechar aba", "关闭标签页", "關閉分頁", "Закрити вкладку");
+    ExplorerDualPane, "explorer.dual_pane", Explorer, false, (C | S, 0x44), ("Две панели", "Dual pane", "2 ペイン", "Dois painéis", "双窗格", "雙窗格", "Дві панелі");
+    ExplorerSwitchPane, "explorer.switch_pane", Explorer, false, (0, 0x75), ("Перейти в другую панель", "Switch pane", "ペイン切り替え", "Alternar painel", "切换窗格", "切換窗格", "Перейти до іншої панелі");
     ExplorerNextTab, "explorer.next_tab", Explorer, false, (C, 0x09), ("Следующая вкладка", "Next tab", "次のタブ", "Próxima aba", "下一个标签页", "下一個分頁", "Наступна вкладка");
     ExplorerNewFolder, "explorer.new_folder", Explorer, false, (C | S, 0x4E), ("Новая папка", "New folder", "新しいフォルダー", "Nova pasta", "新建文件夹", "新增資料夾", "Нова тека");
     ExplorerSearch, "explorer.search", Explorer, false, (C, 0x46), ("Поиск в папке", "Search", "検索", "Pesquisar", "搜索", "搜尋", "Пошук у теці");

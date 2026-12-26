@@ -18,7 +18,7 @@ use std::{
 #[macro_use]
 extern crate winrust_common;
 use winrust_common as i18n;
-use winrust_common::style::{Style, card, on_accent, pal, rgb, style, ui_face};
+use winrust_common::style::{Pal, Style, rgb};
 mod app_icon; // the app-icon size rule, pure so it can be tested on any host
 mod clip;
 mod rec; // screen recording into an MP4 file
@@ -103,6 +103,7 @@ mod bar_proc;
 mod bar_timer;
 mod bar_input;
 mod startup;
+mod shell_preview;
 #[cfg(test)]
 mod main_tests;
 use geometry::*;
@@ -194,6 +195,30 @@ const WINX_POWER: [(&str, &str, &str, &str, &str, &str); 5] = [
 /// keeps them on their items: one item added on top once shifted them all, and U, U hibernated.
 const WINX_KEYS: [&str; 21] = ["b", "f", "o", "v", "y", "m", "w", "k", "g", "i", "t", "n", "e", "r", "d", "", "", "us", "uh", "ur", "uu"];
 
+fn style() -> Style {
+    if shell_preview::active() { Style::Terminal } else { i18n::style::style() }
+}
+
+fn pal() -> &'static Pal {
+    if shell_preview::active() { &i18n::style::PREVIEW_PALETTE } else { i18n::style::pal() }
+}
+
+fn card() -> u32 {
+    if shell_preview::active() { pal().hover } else { i18n::style::card() }
+}
+
+fn on_accent() -> u32 {
+    if shell_preview::active() { pal().bg } else { i18n::style::on_accent() }
+}
+
+fn ui_face() -> &'static str {
+    if shell_preview::active() { i18n::style::PREVIEW_FACE } else { i18n::style::ui_face() }
+}
+
 fn main() {
+    if cfg!(feature = "shell-preview") || std::env::args().skip(1).any(|arg| arg == "--shell-preview") {
+        unsafe { shell_preview::run(); }
+        return;
+    }
     startup::run();
 }

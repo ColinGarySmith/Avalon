@@ -7,6 +7,17 @@ pub(super) const SMALL: i32 = 16;
 /// Menu ids: `FIRST + i` is `VIEWS[i]`, the one after them Details.
 pub(super) const FIRST: usize = 50;
 pub(super) const DETAILS: usize = FIRST + VIEWS.len();
+const FULL_ROW: usize = DETAILS + 1;
+const NAV_FIRST: usize = FULL_ROW + 1;
+const ONEDRIVE: usize = NAV_FIRST + 5;
+const DUAL_PANE: usize = ONEDRIVE + 1;
+const ADD_FOLDER: usize = DUAL_PANE + 1;
+const ACTION_COLUMN: usize = ADD_FOLDER + 1;
+const QUICK_NAV: usize = ACTION_COLUMN + 1;
+const HOVER: usize = QUICK_NAV + 1;
+const DELAYS: [u32; 6] = [0, 150, 250, 400, 600, 1000];
+const HIDDEN_ITEMS: usize = HOVER + DELAYS.len();
+const FOLDER_FIRST: usize = HIDDEN_ITEMS + 1;
 /// Picture sizes of the named icon views, in logical pixels.
 const VIEWS: [i32; 4] = [256, 96, 48, SMALL];
 
@@ -37,26 +48,118 @@ pub(super) unsafe fn append(m: HMENU) {
         (3, "\u{E8FD}", small_label()),
         (4, "\u{EA37}", t!("Таблица", "Details", ja: "詳細", pt: "Detalhes", zh: "详细信息", es: "Detalles", de: "Details", fr: "Détails", tr: "Ayrıntılar", tw: "詳細資料", ko: "자세히", uk: "Таблиця")),
     ];
-    for (i, glyph, label) in rows { unsafe { menu::item(m, FIRST + i, glyph, &format!("{label}\tCtrl+Shift+{}", if i == 4 { 6 } else { i + 1 }), FIRST + i == now) }; }
+    for (i, glyph, label) in rows { unsafe { menu::item(m, FIRST + i, glyph, &format!("{label}\tCtrl+Shift+{}", if i == 4 { 6 } else { i + 1 }), FIRST + i == now && !menus::quicknav::enabled()) }; }
 }
 
 /// The view picked as menu id `id`.
 pub(super) fn pick(h: HWND, id: usize) {
+    if menus::quicknav::enabled() || menus::quicknav::hold::temporary(ST.with_borrow(|s| s.list)) { menus::quicknav::set(h,false); }
     match id.checked_sub(FIRST).and_then(|i| VIEWS.get(i)) {
         Some(&size) => set_thumb_size(h, size),
         None => set_thumbs(h, false),
     }
 }
 
+pub(crate) fn dual_title() -> &'static str { t!("Две панели", "Dual pane", ja: "2 ペイン", pt: "Dois painéis", zh: "双窗格", es: "Panel doble", de: "Zwei Fensterbereiche", fr: "Double volet", tr: "Çift bölme", tw: "雙窗格", ko: "이중 창", uk: "Дві панелі") }
+
+pub(crate) fn dual_caption() -> String {
+    use winrust_common::shortcuts::{Action, get};
+    let key = get(Action::ExplorerDualPane);
+    let title = dual_title();
+    if key.is_none() { title.into() } else { format!("{title}\t{}", key.format()) }
+}
+
 /// The toolbar's View button: its menu under it.
 pub(super) fn drop_down(h: HWND) {
-    if showing_drives() { return; } // This PC has the one view
+    let folders = pins::known_folders();
     let id = unsafe {
         let m = CreatePopupMenu();
-        append(m);
+        menu::item(m, DUAL_PANE, "", &dual_caption(), panes::enabled());
+        if !showing_drives() && !recycle::visible() {
+            append(m);
+            menu::sep(m);
+            menu::item(m, FULL_ROW, "", t!("Выделять всю строку", "Full-row selection"), ui::preferences::full_row_select());
+        }
+        if ui::look::COMPACT {
+            menu::item(m, HIDDEN_ITEMS, "", t!("Скрытые элементы", "Hidden items"), SHOW_HIDDEN.load(Relaxed));
+            menu::item(m, QUICK_NAV, "\u{E8FD}", "Quick Nav", menus::quicknav::enabled());
+            let hover = CreatePopupMenu();
+            for (i, ms) in DELAYS.iter().enumerate() {
+                let label = if *ms == 0 { t!("Выкл.", "Off").to_string() } else { format!("{ms} {}", t!("мс", "ms")) };
+                menu::item(hover, HOVER+i, "", &label, ui::preferences::hover_ms() == *ms);
+            }
+            menu::submenu(m, "", t!("Quick Nav: открытие при наведении", "Quick Nav: hover to open"), hover);
+            menu::item(m, ACTION_COLUMN, "", t!("Один щелчок: папки и действия", "Single click: folders and file actions"), ui::preferences::action_column());
+        }
+        ui::toolbar::append(m);
+        let nav = CreatePopupMenu();
+        menu::item(nav, NAV_FIRST + 4, "", t!("Быстрый доступ", "Quick access"), ui::preferences::nav_visible(4));
+        menu::item(nav, NAV_FIRST + 3, "", t!("Заголовок быстрого доступа", "Quick Access heading"), ui::preferences::nav_visible(3));
+        menu::item(nav, NAV_FIRST, "", t!("Главная", "Home"), ui::preferences::nav_visible(0));
+        menu::item(nav, ADD_FOLDER, "", t!("Добавить папку…", "Add folder…"), false);
+        let pinned = pins::load(&folders);
+        for (i, folder) in folders.iter().enumerate() {
+            let shown = pinned.iter().any(|path| pins::same_path(path, &folder.path));
+            menu::item(nav, FOLDER_FIRST + i, "", folder.label, shown);
+        }
+        if env::var_os("OneDrive").is_some() {
+            menu::item(nav, ONEDRIVE, "", "OneDrive", !ui::onedrive_hidden());
+        }
+        menu::sep(nav);
+        menu::item(nav, NAV_FIRST + 1, "", t!("Корзина", "Recycle Bin"), ui::preferences::nav_visible(1));
+        menu::item(nav, NAV_FIRST + 2, "", pc_label(), ui::preferences::nav_visible(2));
+        menu::submenu(m, "", t!("Панель навигации", "Navigation pane"), nav);
+        if ui::look::COMPACT { ui::look::theme_menu(m); }
         menu::track_at(h, m, ui::view_menu_anchor())
     };
-    if id > 0 { pick(h, id as usize); }
+    if unsafe { ui::toolbar::apply(h, id as usize) } { return; }
+    if id as usize == DUAL_PANE {
+        unsafe { panes::toggle(h); }
+    } else if id as usize == QUICK_NAV {
+        menus::quicknav::set(h,!menus::quicknav::enabled());
+    } else if id as usize == HIDDEN_ITEMS {
+        ui::preferences::toggle_hidden(h);
+    } else if (HOVER..HIDDEN_ITEMS).contains(&(id as usize)) {
+        ui::preferences::set_hover_ms(DELAYS[id as usize-HOVER]);
+    } else if id as usize == ACTION_COLUMN {
+        ui::preferences::toggle_actions();
+    } else if id as usize == ADD_FOLDER {
+        add_folder(h);
+    } else if id as usize == ONEDRIVE {
+        change_onedrive(h, !ui::onedrive_hidden());
+    } else if let Some(folder) = (id as usize).checked_sub(FOLDER_FIRST).and_then(|i| folders.get(i)) {
+        if let Some(action) = ui::pin_action(&folder.path) { edit_pin(h, &folder.path, action); }
+    } else if id as usize == FULL_ROW {
+        ui::preferences::set_full_row_select(!ui::preferences::full_row_select());
+        unsafe { InvalidateRect(ST.with_borrow(|st| st.list), ptr::null(), 0); }
+    } else if (NAV_FIRST..NAV_FIRST + 5).contains(&(id as usize)) {
+        ui::preferences::toggle_nav(id as usize - NAV_FIRST);
+        let nav = ui::nav_window() as HWND;
+        if !nav.is_null() { unsafe { ui::nav_scroll(nav, 0); } }
+        ui::nav_dirty();
+    } else if id > 0 && !ui::look::apply_theme(h, id as usize) { pick(h, id as usize); }
+}
+
+pub(crate) fn add_folder(h: HWND) {
+    if let Some(folder) = choose_folder(h) {
+        if matches!(ui::pin_action(&folder), Some(pins::Action::Pin)) {
+            edit_pin(h, &folder, pins::Action::Pin);
+        }
+    }
+}
+
+fn choose_folder(h: HWND) -> Option<PathBuf> {
+    use windows::Win32::{System::Com::*, UI::Shell::*};
+    unsafe {
+        let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        dialog.SetOptions(dialog.GetOptions().ok()? | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR).ok()?;
+        dialog.Show(Some(windows::Win32::Foundation::HWND(h as _))).ok()?;
+        let path = dialog.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        use std::os::windows::ffi::OsStringExt;
+        let folder = PathBuf::from(std::ffi::OsString::from_wide(path.as_wide()));
+        CoTaskMemFree(Some(path.0 as _));
+        Some(folder)
+    }
 }
 
 #[cfg(test)]

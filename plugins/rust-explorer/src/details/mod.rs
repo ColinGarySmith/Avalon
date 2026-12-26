@@ -267,6 +267,6 @@ pub(super) fn refresh() {
 
 mod layout;
 mod paint;
-mod snapshot;
+pub(crate) mod snapshot;
 mod window;
 pub(super) use window::proc;

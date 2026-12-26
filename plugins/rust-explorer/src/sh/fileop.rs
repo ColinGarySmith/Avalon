@@ -1,6 +1,6 @@
 use std::{ffi::c_void, os::windows::ffi::OsStrExt, path::{Path, PathBuf}};
 use windows::{core::*, Win32::{Foundation::*, System::{Com::*, DataExchange::RegisterClipboardFormatW, Ole::*, SystemServices::MODIFIERKEYS_FLAGS}, UI::Shell::*}};
-use super::{Op, Outcome, DeleteResult, Deleted, DeleteSink, failed, finish, perform, is_portable, portable::ITEMS, clip::{Pidls, preferred_drop_effect}};
+use super::{Op, Outcome, DeleteResult, Deleted, FileSink, failed, finish, perform, is_portable, portable::ITEMS, clip::{Pidls, preferred_drop_effect}};
 
 pub(super) fn wide(p: &PathBuf) -> Vec<u16> { p.as_os_str().encode_wide().chain([0]).collect() }
 
@@ -222,7 +222,7 @@ pub fn delete_recycle(h: *mut c_void, from: &PathBuf, job: std::sync::Arc<crate:
             // The job owns errors and progress, but never approves elevation or permanent deletion.
             fo.SetOperationFlags(FOF_ALLOWUNDO | FOF_SILENT | FOF_NOERRORUI | FOFX_EARLYFAILURE | FOFX_SHOWELEVATIONPROMPT)?;
             fo.DeleteItem(&item(from)?, None)?;
-            let sink: IFileOperationProgressSink = DeleteSink { items: items.clone(), job }.into();
+            let sink: IFileOperationProgressSink = FileSink { approval: None, items: items.clone(), job }.into();
             let cookie = fo.Advise(&sink)?;
             let result = fo.PerformOperations();
             let _ = fo.Unadvise(cookie);

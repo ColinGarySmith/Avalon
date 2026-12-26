@@ -6,9 +6,9 @@ use crate::undo::UndoAction;
 /// What a job posts back to the window as WM_JOB: the error (if any), an undo record for a finished file
 /// operation, and whether a failed job already changed the disk (so older undo entries must be blocked).
 /// `cut`: a cut that fully arrived, with its clipboard sequence number (the clipboard may be emptied now).
-pub(crate) struct JobDone { pub err: Option<String>, pub undo: Option<UndoAction>, pub invalidate_undo: bool, pub cut: Option<u32> }
+pub(crate) struct JobDone { pub replay: Option<(bool, bool)>, pub plan: Option<Box<super::batch::Plan>>, pub inline_error: Option<String>, pub declined: bool, pub target: PathBuf, pub err: Option<String>, pub undo: Option<UndoAction>, pub invalidate_undo: bool, pub cut: Option<u32> }
 
-pub(crate) enum JobProduct { Undo(UndoAction), Moved(UndoAction, u32), Partial(UndoAction, String), Invalidate, None }
+pub(crate) enum JobProduct { Planned(Box<super::batch::Plan>), Logged(UndoAction, Option<String>), Replay(UndoAction, bool, bool, Option<String>), ProtectedError(String, bool), Declined, Undo(UndoAction), Moved(UndoAction, u32), Partial(UndoAction, String), Invalidate, None }
 
 pub(super) struct JobError { pub(super) message: String, pub(super) invalidate_undo: bool }
 
@@ -17,6 +17,10 @@ impl From<String> for JobError {
 }
 
 pub(super) fn begin(h: isize, what: String) -> Option<Arc<Progress>> {
+    start(h, what, false)
+}
+
+fn start(h: isize, what: String, inline: bool) -> Option<Arc<Progress>> {
     if RUNNING.swap(true, Relaxed) {
         // one job at a time; a confirmed delete or pack must not just vanish
         crate::warn(h as _, t!("Дождитесь окончания текущей операции и повторите.", "Wait for the running operation to finish, then try again.", ja: "実行中の操作が終わってから、もう一度お試しください。", pt: "Aguarde o término da operação atual e tente novamente.", zh: "请等待当前操作完成后重试。", es: "Espera a que termine la operación en curso y vuelve a intentarlo.", de: "Warten Sie, bis der laufende Vorgang beendet ist, und versuchen Sie es erneut.", fr: "Attendez la fin de l’opération en cours, puis réessayez.", tr: "Süren işlemin bitmesini bekleyip tekrar deneyin.", tw: "請等目前的作業完成後再試一次。", uk: "Дочекайтеся завершення поточної операції та повторіть спробу."));
@@ -27,7 +31,7 @@ pub(super) fn begin(h: isize, what: String) -> Option<Arc<Progress>> {
     LAST_FAILED.store(false, Relaxed);
     *FINISHED.lock().unwrap_or_else(|e| e.into_inner()) = None; // a new job: the previous final snapshot is no longer relevant
     *JOB.lock().unwrap_or_else(|e| e.into_inner()) = Some(p.clone());
-    if !unsafe { crate::progress::show(&p.what) } {
+    if !unsafe { crate::progress::show(&p.what, if inline { h as _ } else { std::ptr::null_mut() }) } {
         *JOB.lock().unwrap_or_else(|e| e.into_inner()) = None;
         RUNNING.store(false, Relaxed);
         return None; // never start a job that could wait for a missing dialog
@@ -46,7 +50,13 @@ pub(super) fn complete(p: &Progress, failed: bool) {
 
 /// Runs a worker and posts its error and undo record back as WM_JOB.
 pub(super) fn spawn(h: isize, what: String, f: impl FnOnce(&Arc<Progress>) -> Result<JobProduct, JobError> + Send + 'static) -> bool {
-    let Some(p) = begin(h, what) else { return false };
+    spawn_for(h, what, None, f)
+}
+
+pub(super) fn spawn_for(h: isize, what: String, destination: Option<PathBuf>, f: impl FnOnce(&Arc<Progress>) -> Result<JobProduct, JobError> + Send + 'static) -> bool {
+    let inline = destination.is_some() && !crate::desk() && crate::ui::look::COMPACT;
+    let target = destination.unwrap_or_else(crate::cur_dir);
+    let Some(p) = start(h, what, inline) else { return false };
     let ticker = std::thread::spawn({
         let p = p.clone();
         move || {
@@ -61,18 +71,35 @@ pub(super) fn spawn(h: isize, what: String, f: impl FnOnce(&Arc<Progress>) -> Re
     std::thread::spawn(move || {
         background_io(); // the whole job (walking, copying, deleting) stays friendly to the UI and other apps
         let r = f(&p);
-        complete(&p, matches!(r, Err(_) | Ok(JobProduct::Partial(..))));
+        complete(&p, matches!(r, Err(_) | Ok(JobProduct::Partial(..) | JobProduct::ProtectedError(..) | JobProduct::Logged(_, Some(_)) | JobProduct::Replay(_, _, false, Some(_)))));
         let _ = ticker.join();
+        let declined = matches!(r, Ok(JobProduct::Declined | JobProduct::Planned(_)));
+        let mut replay = None;
+        let mut plan = None;
+        let mut inline_error = None;
         let mut cut = None;
         let (err, undo, invalidate_undo) = match r {
+            Ok(JobProduct::Planned(batch)) => { plan = Some(batch); (None, None, false) }
+            Ok(JobProduct::Logged(action, message)) => {
+                let hint = super::journal::rollback_hint();
+                let text = format!("Ctrl+Z · {hint}");
+                inline_error = Some(message.map_or_else(|| text.clone(), |e| format!("{text} — {e}")));
+                (None, Some(action), false)
+            }
+            Ok(JobProduct::Replay(action, redo, success, message)) => {
+                replay = Some((redo, success));
+                inline_error = message;
+                (None, Some(action), false)
+            }
             Ok(JobProduct::Undo(undo)) => (None, Some(undo), false),
             Ok(JobProduct::Moved(undo, seq)) => { cut = Some(seq); (None, Some(undo), false) }
             Ok(JobProduct::Partial(undo, err)) => (Some(err), Some(undo), false),
+            Ok(JobProduct::ProtectedError(msg, changed)) => { inline_error = Some(msg); (None, None, changed) }
             Ok(JobProduct::Invalidate) => (None, None, true),
-            Ok(JobProduct::None) => (None, None, false),
+            Ok(JobProduct::None | JobProduct::Declined) => (None, None, false),
             Err(e) => (Some(e.message), None, e.invalidate_undo),
         };
-        let _ = crate::wm::JOB.post(h, JobDone { err, undo, invalidate_undo, cut });
+        let _ = crate::wm::JOB.post(h, JobDone { replay, plan, inline_error, declined, target, err, undo, invalidate_undo, cut });
     });
     true
 }
@@ -194,11 +221,13 @@ pub fn clashes(from: &[PathBuf], to: &Path) -> bool {
 }
 
 /// The destination accepts new files without elevation (otherwise the shell copy asks for it).
-pub fn writable(dir: &Path) -> bool {
+pub fn writable(dir: &Path) -> bool { probe_write(dir).is_ok() }
+
+pub(crate) fn probe_write(dir: &Path) -> std::io::Result<()> {
     use std::os::windows::fs::OpenOptionsExt;
     use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_DELETE_ON_CLOSE;
     let t = dir.join(format!(".winrust-{}.tmp", std::process::id()));
-    fs::OpenOptions::new().write(true).create_new(true).share_mode(0).custom_flags(FILE_FLAG_DELETE_ON_CLOSE).open(t).is_ok()
+    fs::OpenOptions::new().write(true).create_new(true).share_mode(0).custom_flags(FILE_FLAG_DELETE_ON_CLOSE).open(t).map(drop)
 }
 
 /// Same volume: a move is a rename there, the shell does that instantly.

@@ -48,6 +48,10 @@ pub(super) fn opt_vals() -> &'static [std::sync::atomic::AtomicU32; OPTS.len()] 
 }
 
 pub(crate) fn opt(o: Opt) -> u32 {
+    if shell_preview::active() {
+        if matches!(o, Opt::AppIconPx) { return shell_preview::icon_size(); }
+        return u32::from(matches!(o, Opt::NoGear | Opt::NoTaskView | Opt::NoSearch | Opt::NoStore | Opt::NoLang | Opt::NeverCombine));
+    }
     opt_vals()[o as usize].load(Relaxed)
 }
 
@@ -130,6 +134,7 @@ pub(crate) fn gear_on_bar() -> bool {
 /// Bar button width limits in bar pixels for the current style and bar size: (smallest compact, largest compact,
 /// largest labeled). The Windows 7 style is slimmer, so more of the taskbar fits on one row.
 pub(crate) fn bar_button_limits() -> (i32, i32, i32) {
+    if shell_preview::active() { return (sc(16), sc(44), sc(240)); }
     let s = i18n::style::bar_size() as usize % 4;
     if win7() {
         (sc(14), sc(36 + [-4, 0, 6, -8][s]), sc(124 + [-12, 0, 16, -20][s]))
@@ -146,6 +151,7 @@ pub(crate) fn bar_gap() -> i32 {
 /// Whether app buttons get a label and a wide slot: the never-combine option on any style, and always in Win7,
 /// where grouped icons are the one thing Windows 7's own taskbar never showed.
 pub(super) fn show_labels() -> bool {
+    if shell_preview::active() { return shell_preview::labels(); }
     (uncombine() || win7()) && !vert()
 }
 

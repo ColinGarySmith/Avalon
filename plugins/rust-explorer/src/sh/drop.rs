@@ -20,6 +20,9 @@ impl DropT {
     fn target(&self, pt: &POINTL) -> Option<DropAt> {
         use windows_sys::Win32::{Foundation::POINT, Graphics::Gdi::ScreenToClient};
         let mut p = POINT { x: pt.x, y: pt.y };
+        if let Some(folder) = crate::menus::quicknav::transfer::target(self.own,p) {
+            return folder.map(DropAt::Folder);
+        }
         let nav = crate::ui::nav_window();
         if self.own == nav {
             unsafe { ScreenToClient(nav as _, &mut p) };
@@ -39,9 +42,7 @@ impl DropT {
         self.pin.set(false);
         let list = crate::ST.with_borrow(|st| st.list);
         unsafe { ScreenToClient(list, &mut p) };
-        let mut ht: crate::LVHITTESTINFO = unsafe { std::mem::zeroed() };
-        ht.pt = p;
-        let i = crate::put(list, crate::LVM_HITTEST, 0, &mut ht as *mut _ as isize);
+        let i = unsafe { crate::ui::drop_item(list, p) };
         let row = crate::ST.with_borrow(|st| {
             let r = usize::try_from(i).ok().and_then(|i| st.rows.get(i)).filter(|r| !r.hdr && (r.dir || r.name == crate::BIN || takes_files(Path::new(&r.name))))?;
             let p = st.dir.join(&r.name);
@@ -73,6 +74,7 @@ impl DropT {
     }
 
     fn unlight(&self) {
+        crate::menus::quicknav::transfer::clear(self.own);
         if self.own == crate::ui::nav_window() { crate::ui::nav_hot(-1); crate::ui::nav_pin_hot(false); } else { self.light(-1); }
     }
 
@@ -250,10 +252,14 @@ impl IDropTarget_Impl for DropT_Impl {
             return Ok(());
         }
         self.notify_drop(&o, pt, eff);
-        if crate::undo::shell_paste(self.main as *mut c_void, !copy, &paths, &to) {
-            unsafe { *e = eff }; // the source hears what was done only when it was
+        if crate::actions::drop_paths(self.main as *mut c_void, copy, paths, &to) {
+            // An asynchronous move owns source removal. Never invite a second
+            // deletion by the OLE source, especially before consent or on Cancel.
+            unsafe { *e = if !copy && (crate::jobs::busy() || crate::copy_conflicts::pending()) { DROPEFFECT_NONE } else { eff } };
         }
-        unsafe { let _ = PostMessageW(Some(HWND(self.main as *mut c_void)), crate::WM_APP, WPARAM(0), LPARAM(0)); }
+        if !crate::jobs::busy() && !crate::copy_conflicts::pending() {
+            unsafe { let _ = PostMessageW(Some(HWND(self.main as *mut c_void)), crate::WM_APP, WPARAM(0), LPARAM(0)); }
+        }
         Ok(())
     }
 }

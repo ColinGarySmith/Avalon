@@ -62,7 +62,11 @@ fn speed_text(bps: u64) -> String {
     tf!("{} /с", "{} /s", ja: "{} /秒", pt: "{} /s", zh: "{} /秒", es: "{} /s", de: "{} /s", fr: "{} /s", tr: "{} /sn", tw: "{} /秒", uk: "{} /с", crate::size_text(bps))
 }
 
-fn pause_label(paused: bool) -> &'static str {
+pub(super) fn reconnect_label() -> &'static str {
+    t!("Повторное подключение", "Reconnecting", ja: "再接続中", pt: "Reconectando", zh: "正在重新连接", es: "Reconectando", de: "Verbinde erneut", fr: "Reconnexion", tr: "Yeniden bağlanılıyor", tw: "正在重新連線", ko: "다시 연결 중", uk: "Повторне підключення")
+}
+
+pub(super) fn pause_label(paused: bool) -> &'static str {
     if paused {
         t!("Продолжить", "Resume", ja: "再開", pt: "Retomar", zh: "继续", es: "Reanudar", de: "Fortsetzen", fr: "Reprendre", tr: "Sürdür", tw: "繼續", uk: "Продовжити")
     } else {
@@ -98,7 +102,7 @@ pub(super) unsafe fn paint(hw: HWND) {
     let (f_head, f_body, f_small) = (ui::font(17, 600, ui::ui_face()) as HFONT, ui::font(13, 400, ui::ui_face()) as HFONT, ui::font(12, 400, ui::ui_face()) as HFONT);
     let snap = SNAP.with_borrow(|s| s.clone()).unwrap_or(Snap {
         what: t!("Выполнение операции", "Working…", ja: "処理中…", pt: "Trabalhando…", zh: "正在执行操作…", es: "Trabajando…", de: "Arbeiten…", fr: "Opération en cours…", tr: "Çalışılıyor…", tw: "正在執行操作…", uk: "Виконується…").to_string(),
-        current: String::new(), files: 0, total_files: 0, bytes: 0, total_bytes: 0, pct: 0, done: false, failed: false, cancelled: false, paused: false, speed: 0, eta: None, panel: None,
+        current: String::new(), files: 0, total_files: 0, bytes: 0, total_bytes: 0, pct: 0, done: false, failed: false, cancelled: false, paused: false, reconnecting: false, speed: 0, eta: None, panel: None,
     });
     let pad = ui::sc(24);
     let top = ui::sc(10);
@@ -139,6 +143,8 @@ pub(super) unsafe fn paint(hw: HWND) {
         String::new()
     } else if snap.paused {
         t!("Приостановлено", "Paused", ja: "一時停止中", pt: "Pausado", zh: "已暂停", es: "En pausa", de: "Angehalten", fr: "En pause", tr: "Duraklatıldı", tw: "已暫停", uk: "Призупинено").to_string()
+    } else if snap.reconnecting {
+        reconnect_label().to_owned()
     } else if let Some(secs) = snap.eta {
         tf!("Осталось примерно: {}", "About {} remaining", ja: "残り約 {}", pt: "Cerca de {} restante", zh: "剩余时间：约 {}", es: "Quedan aprox. {}", de: "Noch etwa {}", fr: "Environ {} restant", tr: "Yaklaşık {} kaldı", tw: "剩餘時間：約 {}", uk: "Залишилося приблизно: {}", fmt_duration(secs))
     } else {

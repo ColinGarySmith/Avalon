@@ -159,6 +159,10 @@ unsafe extern "system" fn popup_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) ->
 
 unsafe extern "system" fn list_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM, _id: usize, _data: usize) -> LRESULT {
     match m {
+        WM_MOUSEMOVE | WM_MOUSEHOVER if !GetDlgItem(h,crate::menus::quicknav::ID).is_null() => {
+            hide();
+            if m == WM_MOUSEHOVER { return 0; }
+        }
         WM_MOUSEMOVE => {
             if ROW.get() >= 0 && row_at(h) != ROW.get() {
                 hide();

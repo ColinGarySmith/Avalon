@@ -30,7 +30,7 @@ unsafe fn insert_pad(m: HMENU, pos: u32) {
     let mut mi: MENUITEMINFOW = std::mem::zeroed();
     mi.cbSize = size_of::<MENUITEMINFOW>() as u32;
     mi.fMask = MIIM_FTYPE | MIIM_ID | MIIM_DATA | MIIM_STATE;
-    mi.fType = MFT_OWNERDRAW;
+    mi.fType = MFT_OWNERDRAW | MFT_SEPARATOR; // keyboard navigation skips the clipped rows
     mi.fState = MFS_DISABLED;
     mi.wID = 0;
     mi.dwItemData = &*e as *const Entry as usize;
@@ -65,8 +65,8 @@ pub(super) unsafe fn prepare(m: HMENU) { pad_menu(m); }
 /// Called after a popup has its final window size: trims the native light frame and rounds its corners.
 pub(super) unsafe fn trim(hwnd: HWND, w: i32, h: i32) {
     let inset = frame_inset();
-    let d = sc(16); // the rounded corner diameter Windows 11 gives its menus
-    let rgn = CreateRoundRectRgn(inset, inset, w - inset, h - inset, d, d);
+    let rgn = if crate::ui::square() { CreateRectRgn(inset, inset, w - inset, h - inset) }
+        else { CreateRoundRectRgn(inset, inset, w - inset, h - inset, sc(16), sc(16)) };
     if !rgn.is_null() { SetWindowRgn(hwnd, rgn, TRUE); } // the window owns the region on success, so it is not deleted
 }
 
@@ -97,7 +97,7 @@ mod tests {
                     mi.cbSize = size_of::<MENUITEMINFOW>() as u32;
                     mi.fMask = MIIM_FTYPE | MIIM_STATE | MIIM_DATA;
                     assert_ne!(GetMenuItemInfoW(menu, pos as u32, 1, &mut mi), 0);
-                    assert_eq!(mi.fType, MFT_OWNERDRAW);
+                    assert_eq!(mi.fType, MFT_OWNERDRAW | MFT_SEPARATOR);
                     assert_ne!(mi.fState & MFS_DISABLED, 0);
                     let e = ours(ODT_MENU, mi.dwItemData).unwrap();
                     assert!(is_pad(e) && e.off && !e.sep);

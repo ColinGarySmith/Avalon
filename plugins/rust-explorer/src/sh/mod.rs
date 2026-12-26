@@ -7,12 +7,15 @@ use windows::{core::*, Win32::{Foundation::*, System::{Com::*, Ole::*}, UI::Shel
 mod portable;
 #[allow(clippy::duplicate_mod)]
 mod fileop;
+mod broker;
+pub(crate) use broker::commit;
 mod clip;
 #[allow(clippy::duplicate_mod)]
 mod menu_util;
 #[allow(clippy::duplicate_mod)]
 mod menu;
 mod drop_util;
+pub(crate) use drop_util::drag_copy;
 mod drop;
 mod tab_drop;
 
@@ -83,19 +86,20 @@ pub(super) struct Deleted {
 }
 
 #[implement(IFileOperationProgressSink)]
-pub(super) struct DeleteSink {
+pub(super) struct FileSink {
+    approval: Option<std::collections::HashMap<PathBuf, crate::jobs::resolved::Approval>>,
     items: std::sync::Arc<std::sync::Mutex<Deleted>>,
     job: std::sync::Arc<crate::jobs::Progress>,
 }
 
-impl DeleteSink {
+impl FileSink {
     fn wait(&self) -> Result<()> {
         if !self.job.wait() { return Err(E_ABORT.into()); }
         Ok(())
     }
 }
 
-impl IFileOperationProgressSink_Impl for DeleteSink_Impl {
+impl IFileOperationProgressSink_Impl for FileSink_Impl {
     fn StartOperations(&self) -> Result<()> { Ok(()) }
     fn FinishOperations(&self, hr: HRESULT) -> Result<()> {
         if hr.is_err() { self.items.lock().unwrap().failure.get_or_insert((hr, None)); }
@@ -105,9 +109,39 @@ impl IFileOperationProgressSink_Impl for DeleteSink_Impl {
     fn PostRenameItem(&self, _: u32, _: Ref<IShellItem>, _: &PCWSTR, _: HRESULT, _: Ref<IShellItem>) -> Result<()> { Ok(()) }
     fn PreMoveItem(&self, _: u32, _: Ref<IShellItem>, _: Ref<IShellItem>, _: &PCWSTR) -> Result<()> { Ok(()) }
     fn PostMoveItem(&self, _: u32, _: Ref<IShellItem>, _: Ref<IShellItem>, _: &PCWSTR, _: HRESULT, _: Ref<IShellItem>) -> Result<()> { Ok(()) }
-    fn PreCopyItem(&self, _: u32, _: Ref<IShellItem>, _: Ref<IShellItem>, _: &PCWSTR) -> Result<()> { Ok(()) }
-    fn PostCopyItem(&self, _: u32, _: Ref<IShellItem>, _: Ref<IShellItem>, _: &PCWSTR, _: HRESULT, _: Ref<IShellItem>) -> Result<()> { Ok(()) }
-    fn PreDeleteItem(&self, _: u32, _: Ref<IShellItem>) -> Result<()> { self.wait() }
+    fn PreCopyItem(&self, _: u32, source: Ref<IShellItem>, folder: Ref<IShellItem>, name: &PCWSTR) -> Result<()> {
+        self.wait()?;
+        if let Some(approved) = &self.approval {
+            let path = |it: Ref<IShellItem>| unsafe {
+                name_of(it.ok()?, SIGDN_FILESYSPATH).map(PathBuf::from).ok_or_else(|| Error::from(E_INVALIDARG))
+            };
+            let mut dst = path(folder)?;
+            if name.is_null() || unsafe { *name.0 } == 0 {
+                dst.push(path(source)?.file_name().ok_or(E_INVALIDARG)?);
+            } else {
+                dst.push(unsafe { name.to_string() }.map_err(|_| E_INVALIDARG)?);
+            }
+            approved.get(&dst).ok_or(E_ACCESSDENIED)?.validate(&dst).map_err(|_| ERROR_FILE_EXISTS.to_hresult())?;
+        }
+        Ok(())
+    }
+    fn PostCopyItem(&self, _: u32, _: Ref<IShellItem>, _: Ref<IShellItem>, _: &PCWSTR, hr: HRESULT, created: Ref<IShellItem>) -> Result<()> {
+        if hr.is_err() { self.items.lock().unwrap().failure.get_or_insert((hr, None)); }
+        if hr.is_ok() && self.approval.is_some() {
+            if let Some(path) = created.ok().ok().and_then(|i| unsafe { name_of(i, SIGDN_FILESYSPATH) }) {
+                self.items.lock().unwrap().deleted.push(PathBuf::from(path));
+            }
+        }
+        self.wait()
+    }
+    fn PreDeleteItem(&self, _: u32, file: Ref<IShellItem>) -> Result<()> {
+        self.wait()?;
+        if let Some(approved) = &self.approval {
+            let path = unsafe { name_of(file.ok()?, SIGDN_FILESYSPATH) }.map(PathBuf::from).ok_or(E_INVALIDARG)?;
+            approved.get(&path).ok_or(E_ACCESSDENIED)?.check_removal(&path).map_err(|_| E_ACCESSDENIED)?;
+        }
+        Ok(())
+    }
     fn PostDeleteItem(&self, _: u32, psiitem: Ref<IShellItem>, hrdelete: HRESULT, psinewlycreated: Ref<IShellItem>) -> Result<()> {
         let path = |it: &IShellItem| unsafe { name_of(it, SIGDN_DESKTOPABSOLUTEPARSING).map(PathBuf::from) };
         let source = psiitem.ok().ok().and_then(path);
@@ -123,7 +157,10 @@ impl IFileOperationProgressSink_Impl for DeleteSink_Impl {
     }
     fn PreNewItem(&self, _: u32, _: Ref<IShellItem>, _: &PCWSTR) -> Result<()> { Ok(()) }
     fn PostNewItem(&self, _: u32, _: Ref<IShellItem>, _: &PCWSTR, _: &PCWSTR, _: u32, _: HRESULT, _: Ref<IShellItem>) -> Result<()> { Ok(()) }
-    fn UpdateProgress(&self, _: u32, _: u32) -> Result<()> { self.wait() }
+    fn UpdateProgress(&self, total: u32, done: u32) -> Result<()> {
+        if self.approval.is_some() { self.job.broker_progress(total, done); }
+        self.wait()
+    }
     fn ResetTimer(&self) -> Result<()> { Ok(()) }
     fn PauseTimer(&self) -> Result<()> { Ok(()) }
     fn ResumeTimer(&self) -> Result<()> { Ok(()) }
@@ -151,3 +188,4 @@ pub fn known_dir(id: &GUID) -> Option<PathBuf> {
 
 pub fn init() { unsafe { let _ = OleInitialize(None); } }
 
+pub(crate) mod cascade;

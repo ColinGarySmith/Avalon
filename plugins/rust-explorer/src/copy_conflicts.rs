@@ -1,10 +1,23 @@
-//! Decide file-name conflicts before submitting the batch. Windows still confirms replacements and late conflicts.
+//! Decide file-name conflicts before submitting the batch. Regular copies use an inline decision in the receiving pane.
 use super::*;
+pub(crate) mod panel;
+pub(crate) use panel::{fit, height, pending};
+
+fn strings() -> ([&'static str; 2], &'static str, &'static str) {
+    let labels = [
+        t!("Пропустить", "Skip", ja: "スキップ", pt: "Ignorar", zh: "跳过", cs: "Přeskočit", es: "Omitir", de: "Überspringen", fr: "Ignorer", tr: "Atla", tw: "略過", ko: "건너뛰기", uk: "Пропустити"),
+        t!("Заменить", "Replace", ja: "置き換える", pt: "Substituir", zh: "替换", cs: "Nahradit", es: "Reemplazar", de: "Ersetzen", fr: "Remplacer", tr: "Değiştir", tw: "取代", ko: "바꾸기", uk: "Замінити"),
+    ];
+    let verify = t!("Применить ко всем оставшимся конфликтам", "Apply to all remaining conflicts", ja: "残りの競合すべてに適用", pt: "Aplicar a todos os conflitos restantes", zh: "应用于所有剩余冲突", cs: "Použít pro všechny zbývající konflikty", es: "Aplicar a todos los conflictos restantes", de: "Auf alle verbleibenden Konflikte anwenden", fr: "Appliquer à tous les conflits restants", tr: "Kalan tüm çakışmalara uygula", tw: "套用至所有剩餘衝突", ko: "남은 모든 충돌에 적용", uk: "Застосувати до всіх решти конфліктів");
+    let title = t!("Файл уже существует", "File already exists", ja: "ファイルは既に存在します", pt: "O arquivo já existe", zh: "文件已存在", cs: "Soubor již existuje", es: "El archivo ya existe", de: "Datei ist bereits vorhanden", fr: "Le fichier existe déjà", tr: "Dosya zaten var", tw: "檔案已存在", ko: "파일이 이미 있습니다", uk: "Файл уже існує");
+    (labels, verify, title)
+}
 
 pub(super) fn regular(m: &fs::Metadata) -> bool {
     m.is_file() && m.file_attributes() & windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT == 0
 }
 
+#[cfg(test)]
 pub(super) fn local(from: &[PathBuf], to: &Path) -> Option<Vec<bool>> {
     let mut taken = Vec::with_capacity(from.len());
     for p in from {
@@ -47,12 +60,7 @@ pub(super) fn prompt(h: HWND, paths: &[PathBuf], dir: &Path, taken: &[bool]) -> 
 }
 
 fn ask(h: HWND, source: &Path, target: &Path) -> Result<Option<(bool, bool)>, String> {
-    let labels = [
-        t!("Пропустить", "Skip", ja: "スキップ", pt: "Ignorar", zh: "跳过", cs: "Přeskočit", es: "Omitir", de: "Überspringen", fr: "Ignorer", tr: "Atla", tw: "略過", ko: "건너뛰기", uk: "Пропустити"),
-        t!("Заменить", "Replace", ja: "置き換える", pt: "Substituir", zh: "替换", cs: "Nahradit", es: "Reemplazar", de: "Ersetzen", fr: "Remplacer", tr: "Değiştir", tw: "取代", ko: "바꾸기", uk: "Замінити"),
-    ];
-    let verify = t!("Применить ко всем оставшимся конфликтам", "Apply to all remaining conflicts", ja: "残りの競合すべてに適用", pt: "Aplicar a todos os conflitos restantes", zh: "应用于所有剩余冲突", cs: "Použít pro všechny zbývající konflikty", es: "Aplicar a todos los conflictos restantes", de: "Auf alle verbleibenden Konflikte anwenden", fr: "Appliquer à tous les conflits restants", tr: "Kalan tüm çakışmalara uygula", tw: "套用至所有剩餘衝突", ko: "남은 모든 충돌에 적용", uk: "Застосувати до всіх решти конфліктів");
-    let title = t!("Файл уже существует", "File already exists", ja: "ファイルは既に存在します", pt: "O arquivo já existe", zh: "文件已存在", cs: "Soubor již existuje", es: "El archivo ya existe", de: "Datei ist bereits vorhanden", fr: "Le fichier existe déjà", tr: "Dosya zaten var", tw: "檔案已存在", ko: "파일이 이미 있습니다", uk: "Файл уже існує");
+    let (labels, verify, title) = strings();
     let info = format!("{}\n→ {}", source.display(), target.display());
     let (id, all) = task_dialog::choose(h, "WinRust Explorer", title, &info, &labels, Some(verify), None)?;
     Ok((id - task_dialog::FIRST_ID).try_into().ok().and_then(|i: usize| [false, true].get(i).copied()).map(|copy| (copy, all)))

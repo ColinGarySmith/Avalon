@@ -16,7 +16,7 @@ pub fn gdiplus_start() {
 
 /// Fills `r` (right / bottom exclusive) in `c`; `rad` > 0 rounds the corners (rad = corner diameter), anti-aliased.
 pub(crate) unsafe fn fill(dc: HDC, r: RECT, c: u32, rad: i32) {
-    let rad = if winrust_common::style::style().square() { 0 } else { rad };
+    let rad = if square() { 0 } else { rad };
     use windows_sys::Win32::Graphics::GdiPlus::*;
     let (wd, ht) = ((r.right - r.left) as f32, (r.bottom - r.top) as f32);
     if wd <= 0.0 || ht <= 0.0 { return; }
@@ -69,18 +69,19 @@ pub(crate) unsafe fn paint_chrome(hwnd: HWND) {
     let mut cr: RECT = std::mem::zeroed();
     GetClientRect(hwnd, &mut cr);
     // everything painting needs from the window state, copied out so nothing is borrowed while drawing
-    let snap = ST.with(|c| c.try_borrow().ok().map(|s| (s.tabs.iter().map(|t| label(&t.dir)).collect::<Vec<_>>(), s.active, s.hist.pos > 0, s.hist.pos + 1 < s.hist.v.len(), s.thumbs, s.edit, s.dir.clone())));
+    let snap = ST.with(|c| c.try_borrow().ok().map(|s| (s.tabs.iter().map(|t| label(&t.dir)).collect::<Vec<_>>(), s.active, s.tabs.get(s.active).is_some_and(|t| t.trail.pos > 0), s.tabs.get(s.active).is_some_and(|t| t.trail.pos + 1 < t.trail.v.len()), s.thumbs, s.edit, s.dir.clone())));
     let Some((labels, active, can_back, can_fwd, thumbs, edit, dir)) = snap else { EndPaint(hwnd, &ps); return };
     BUSY.set(false);
     let (dc, bmp) = (CreateCompatibleDC(wdc), CreateCompatibleBitmap(wdc, cr.right, cr.bottom));
     let old = SelectObject(dc, bmp);
-    let bg = CreateSolidBrush(pal().bg);
+    let bg = CreateSolidBrush(if look::COMPACT { look::roles().toolbar } else { pal().bg });
     FillRect(dc, &cr, bg);
     DeleteObject(bg);
-    winrust_common::style::backdrop(dc, cr, sc(100) as f32 / 100.0);
+    backdrop(dc, cr);
     SetBkMode(dc, TRANSPARENT as i32);
     let l = layout(cr.right, labels.len());
     let hot = HOT.get();
+    if look::COMPACT { fill(dc, rc(0, 0, cr.right, sc(27)), look::roles().title, 0); }
     let (f_txt, f_glyph, f_small, f_chip) = (font(13, 400, ui_face()) as HFONT, font(16, 400, winrust_common::style::icon_face()) as HFONT, font(12, 400, winrust_common::style::icon_face()) as HFONT, font(12, 400, ui_face()) as HFONT);
     let of = SelectObject(dc, f_txt);
 
@@ -96,8 +97,8 @@ pub(crate) unsafe fn paint_chrome(hwnd: HWND) {
         fill(dc, *t, if pulled { mix(base, pal().accent, 0.45) } else if picked { mix(base, pal().bg, 0.55) } else { base }, sc(8));
         if ta > 0.01 { fill(dc, rc(t.left + (t.right - t.left) / 2 - sc(12), t.bottom - sc(3), t.left + (t.right - t.left) / 2 + sc(12), t.bottom), mix(pal().active, pal().accent, ta), sc(3)); }
         SelectObject(dc, f_txt);
-        text(dc, &labels[i], rc(t.left + sc(14), t.top, t.right - sc(if labels.len() > 1 { 30 } else { 10 }), t.bottom), mix(pal().dim, pal().text, ta.max(th)), DT_LEFT);
-        if labels.len() > 1 && (on || th > 0.05) {
+        text(dc, &labels[i], rc(t.left + sc(14), t.top, t.right - sc(if labels.len() > 1 || crate::panes::embedded() { 30 } else { 10 }), t.bottom), mix(pal().dim, pal().text, ta.max(th)), DT_LEFT);
+        if (labels.len() > 1 || crate::panes::embedded()) && (on || th > 0.05) {
             let c = l.close[i];
             glow(dc, CLOSE + i as i32, c, mix(pal().bg, pal().active, ta), pal().hover, sc(6), hot == CLOSE + i as i32);
             SelectObject(dc, f_small);
@@ -133,52 +134,77 @@ pub(crate) unsafe fn paint_chrome(hwnd: HWND) {
     SelectObject(dc, f_small);
     text(dc, "\u{E710}", l.plus, pal().dim, DT_CENTER);
 
+    SelectObject(dc, f_txt);
+    crate::progress::draw_tab(dc, cr.right);
+
     // toolbar buttons
     SelectObject(dc, f_glyph);
     for (k, r, g, enabled) in [(BACK, l.back, "\u{E72B}", can_back), (FWD, l.fwd, "\u{E72A}", can_fwd), (UP, l.up, "\u{E74A}", true), (RELOAD, l.reload, "\u{E72C}", true), (SEARCH, l.search, "\u{E721}", true), (VIEW, l.view, if thumbs { "\u{E80A}" } else { "\u{E8FD}" }, true), (MORE, l.more, "\u{E712}", true)] {
+        let enabled = enabled && !disabled(k);
         if enabled { glow(dc, k, r, pal().bg, pal().hover, sc(8), hot == k); }
         text(dc, g, r, if enabled { pal().text } else { off() }, DT_CENTER);
     }
     // the details pane toggle: lit while the pane is shown
-    let side_on = crate::details::enabled();
+    let split = crate::panes::enabled();
+    let base = if split { mix(pal().bg, pal().accent, 0.16) } else { pal().bg };
+    let base = if hot == DUAL { pal().hover } else { base };
+    fill(dc, l.dual, base, 0);
+    let ink = if split { pal().accent } else { pal().text };
+    let x = (l.dual.left + l.dual.right) / 2;
+    let y = (l.dual.top + l.dual.bottom) / 2;
+    let (half_width, h, line) = (sc(7), sc(6), sc(1));
+    fill(dc, rc(x - half_width, y - h, x + half_width + line, y + h + line), ink, 0);
+    for left in [x - half_width + line, x + line] {
+        fill(dc, rc(left, y - h + line, left + half_width - line, y + h), base, 0);
+    }
+    let side_on = !disabled(SIDE) && crate::details::enabled();
     let side_base = if side_on { mix(pal().bg, pal().accent, 0.16) } else { pal().bg };
     if side_on { fill(dc, l.side, side_base, sc(8)); }
-    glow(dc, SIDE, l.side, side_base, pal().hover, sc(8), hot == SIDE);
-    text(dc, "\u{E946}", l.side, if side_on { pal().accent } else { pal().text }, DT_CENTER);
+    if !disabled(SIDE) { glow(dc, SIDE, l.side, side_base, pal().hover, sc(8), hot == SIDE); }
+    text(dc, "\u{E946}", l.side, if disabled(SIDE) { off() } else if side_on { pal().accent } else { pal().text }, DT_CENTER);
 
     // New button with its drop-down chevron
     if l.new.right > l.new.left {
-        glow(dc, NEW, l.new, pal().bg, pal().hover, sc(8), hot == NEW);
+        let ink = if disabled(NEW) { off() } else { pal().text };
+        if !disabled(NEW) { glow(dc, NEW, l.new, pal().bg, pal().hover, sc(8), hot == NEW); }
         SelectObject(dc, f_glyph);
-        text(dc, "\u{E710}", rc(l.new.left + sc(10), l.new.top, l.new.left + sc(26), l.new.bottom), pal().text, DT_CENTER);
+        text(dc, "\u{E710}", rc(l.new.left + sc(10), l.new.top, l.new.left + sc(26), l.new.bottom), ink, DT_CENTER);
         SelectObject(dc, f_txt);
-        text(dc, new_label(), rc(l.new.left + sc(30), l.new.top, l.new.right - sc(20), l.new.bottom), pal().text, DT_LEFT);
+        text(dc, new_label(), rc(l.new.left + sc(30), l.new.top, l.new.right - sc(20), l.new.bottom), ink, DT_LEFT);
         SelectObject(dc, f_small);
-        text(dc, "\u{E70D}", rc(l.new.right - sc(20), l.new.top, l.new.right - sc(6), l.new.bottom), pal().dim, DT_CENTER);
+        text(dc, "\u{E70D}", rc(l.new.right - sc(20), l.new.top, l.new.right - sc(6), l.new.bottom), if disabled(NEW) { off() } else { pal().dim }, DT_CENTER);
         SelectObject(dc, f_glyph);
     }
 
-    for (i, r) in l.cmds.iter().enumerate() {
-        glow(dc, CMD + i as i32, *r, pal().bg, pal().hover, sc(8), hot == CMD + i as i32);
-        text(dc, CMD_GLYPHS[i], *r, pal().text, DT_CENTER);
+    for (&i, r) in l.command_ids.visible().iter().zip(&l.cmds) {
+        let key = CMD + i as i32;
+        if !disabled(key) { glow(dc, key, *r, pal().bg, pal().hover, sc(8), hot == key); }
+        text(dc, CMD_GLYPHS[i], *r, if disabled(key) { off() } else { pal().text }, DT_CENTER);
     }
 
+    SelectObject(dc, f_txt);
+    for (i, r) in l.bin.iter().enumerate() {
+        let key = BIN_ACTION + i as i32;
+        let enabled = !disabled(key);
+        if enabled { glow(dc, key, *r, pal().bg, pal().hover, 0, hot == key); }
+        text(dc, crate::recycle::bar_label(i), *r, if enabled { pal().text } else { off() }, DT_CENTER);
+    }
     // address pill: accent outline while it is being edited
     let focused = !edit.is_null() && GetFocus() == edit;
     let f = hv(2000, focused);
     fill(dc, l.pill, mix(pal().line, pal().accent, f), sc(18));
     fill(dc, rc(l.pill.left + 1, l.pill.top + 1, l.pill.right - 1, l.pill.bottom - 1), pill(), sc(17));
     SelectObject(dc, f_glyph);
-    let searching = SEARCHING.with_borrow(|s| s.clone());
+    let searching = SEARCHING.with_borrow(|s| s.clone()).or_else(crate::recycle::query);
     text(dc, if searching.is_some() || asking() { "\u{E721}" } else { "\u{E838}" }, rc(l.pill.left + sc(10), l.pill.top, l.pill.left + sc(38), l.pill.bottom), mix(pal().dim, pal().accent, f), DT_CENTER);
-    let sr = if let Some((chip_label, chip_w)) = scope_chip_metrics(hwnd, &dir) {
+    let sr = if let Some((chip_label, chip_w)) = scope_chip_metrics(hwnd, &dir, l.pill.right - l.pill.left) {
         let sr = rc((l.pill.right - sc(6) - chip_w).max(l.pill.left + sc(44)), l.pill.top + sc(5), l.pill.right - sc(6), l.pill.bottom - sc(5));
         SCOPE_RECT.set(sr);
         let chip_base = mix(pill(), pal().text, 0.08);
         fill(dc, sr, chip_base, sc(8));
-        glow(dc, SCOPE, sr, chip_base, pal().hover, sc(8), hot == SCOPE);
+        if !disabled(SCOPE) { glow(dc, SCOPE, sr, chip_base, pal().hover, sc(8), hot == SCOPE); }
         SelectObject(dc, f_chip);
-        text(dc, &chip_label, sr, if hot == SCOPE { pal().text } else { pal().accent }, DT_CENTER);
+        text(dc, &chip_label, sr, if hot == SCOPE && !disabled(SCOPE) { pal().text } else { pal().accent }, DT_CENTER);
         sr
     } else {
         let empty = rc(0, 0, 0, 0);
@@ -192,12 +218,17 @@ pub(crate) unsafe fn paint_chrome(hwnd: HWND) {
         let (t, b) = (l.pill.top + sc(5), l.pill.bottom - sc(5));
         if let Some(q) = &searching {
             SelectObject(dc, f_txt);
-            text(dc, &format!("Results for \u{201C}{q}\u{201D}"), rc(x0 + sc(6), l.pill.top, x1.max(x0 + sc(6)), l.pill.bottom), pal().accent, DT_LEFT);
+            if crate::recycle::visible() {
+                text(dc, q, rc(x0 + sc(8), l.pill.top, x1.max(x0 + sc(8)), l.pill.bottom), pal().text, DT_LEFT);
+            } else {
+                text(dc, &format!("Results for \u{201C}{q}\u{201D}"), rc(x0 + sc(6), l.pill.top, x1.max(x0 + sc(6)), l.pill.bottom), pal().accent, DT_LEFT);
+            }
         } else {
-            let parts = crumbs_of(&dir);
+            let mut parts = crumbs_of(&crate::menus::quicknav::trail::preview().unwrap_or_else(|| dir.clone()));
+            if look::COMPACT && parts.len() == 1 && parts[0].0.ends_with(':') { parts[0].0.push('\\'); }
+            SelectObject(dc, f_txt);
             let width = |s: &str| { let mut r = rc(0, 0, 0, 0); DrawTextW(dc, w(s).as_ptr(), -1, &mut r, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX); r.right + sc(16) };
             let chev = sc(18);
-            SelectObject(dc, f_txt);
             let ws: Vec<i32> = parts.iter().map(|p| width(&p.0)).collect();
             // too long: drop parts from the left; a "..." part then opens the last one dropped
             let mut first = 0;
@@ -211,7 +242,8 @@ pub(crate) unsafe fn paint_chrome(hwnd: HWND) {
                 let r = rc(x, t, (x + wd).min(x1), b);
                 glow(dc, CRUMB + i as i32, r, pill(), pal().hover, sc(8), hot == CRUMB + i as i32);
                 SelectObject(dc, f_txt);
-                text(dc, &label, r, if i == last { pal().text } else { mix(pal().dim, pal().text, if hot == CRUMB + i as i32 { 1.0 } else { 0.35 }) }, DT_CENTER);
+                let bounds = if look::COMPACT { rc(r.left + sc(8), l.pill.top, r.right, l.pill.bottom) } else { r };
+                text(dc, &label, bounds, if i == last { pal().text } else { mix(pal().dim, pal().text, if hot == CRUMB + i as i32 { 1.0 } else { 0.35 }) }, if look::COMPACT { DT_LEFT } else { DT_CENTER });
                 crumbs.push((r, path));
                 x = r.right;
                 if i < last {

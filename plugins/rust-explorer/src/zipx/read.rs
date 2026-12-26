@@ -1,4 +1,4 @@
-use super::*; use super::inflate::{bad, inflate}; use super::write::{U32_MAX, from_dos, set_mtime}; use std::{fs, io::{self, BufWriter, Read, Seek, SeekFrom}, path::{Component, Path, PathBuf}, time::{UNIX_EPOCH}};
+use super::*; use super::inflate::{bad, inflate}; use super::write::U32_MAX; use super::time::{from_dos, set_mtime}; use std::{fs, io::{self, BufWriter, Read, Seek, SeekFrom}, path::{Component, Path, PathBuf}};
 // ---------- ZIP container: reading ----------
 
 use std::borrow::Cow;
@@ -138,7 +138,7 @@ pub(super) fn safe_path(out: &Path, name: &str) -> Result<Option<PathBuf>, Strin
         match c {
             "" | "." => continue,
             ".." => return Err(format!("{name}: {}", winrust_common::t!("Имя ведёт за пределы папки", "the name leads out of the folder", zh: "路径超出目标文件夹", tw: "路徑超出目的資料夾", ja: "パスが展開先の外を指しています", pt: "Caminho fora da pasta de destino", cs: "Cesta vede mimo cílovou složku", es: "La ruta sale de la carpeta de destino", de: "Pfad außerhalb des Zielordners", fr: "Chemin hors du dossier cible", tr: "Yol hedef klasörün dışında", ko: "대상 폴더를 벗어난 경로", uk: "Шлях виходить за межі теки"))),
-            _ if Path::new(c).components().any(|k| !matches!(k, Component::Normal(_))) || c.contains(':') => return Err(format!("{name}: {}", winrust_common::t!("Неверное имя", "bad name", zh: "文件名无效", tw: "檔名無效", ja: "ファイル名が無効です", pt: "Nome inválido", cs: "Neplatný název", es: "Nombre no válido", de: "Ungültiger Name", fr: "Nom invalide", tr: "Geçersiz ad", ko: "잘못된 이름", uk: "Хибне ім’я"))),
+            _ if Path::new(c).components().any(|k| !matches!(k, Component::Normal(_))) || c.contains([':', '\0']) || c.ends_with(['.', ' ']) => return Err(format!("{name}: {}", winrust_common::t!("Неверное имя", "bad name", zh: "文件名无效", tw: "檔名無效", ja: "ファイル名が無効です", pt: "Nome inválido", cs: "Neplatný název", es: "Nombre no válido", de: "Ungültiger Name", fr: "Nom invalide", tr: "Geçersiz ad", ko: "잘못된 이름", uk: "Хибне ім’я"))),
             _ => {
                 p.push(c);
                 any = true;
@@ -159,15 +159,15 @@ pub struct Item {
 /// What is directly inside the folder `inner` ('/' separated, "" = the top) of the archive. Folders that exist only as a part
 /// of a file's path are listed too.
 pub fn list_dir(archive: &Path, inner: &str) -> Result<Vec<Item>, String> {
-    let mut f = fs::File::open(archive).map_err(|e| e.to_string())?;
     let prefix = if inner.is_empty() { String::new() } else { format!("{}/", inner.trim_matches('/')) };
     let mut rows = std::collections::BTreeMap::<String, _>::new();
-    central_directory(&mut f, |name, e| {
+    let mut add = |name: &str, size_bytes: u64, stamp: (u16, u16)| {
         let normalized;
         let name = if name.contains('\\') {
             normalized = name.replace('\\', "/");
             normalized.as_str()
-        } else { name.as_ref() };
+        } else { name };
+        if name.split('/').any(|c| c == "." || c == ".." || c.ends_with(['.', ' ']) || c.contains([':', '\0'])) { return; }
         let Some(rest) = name.trim_start_matches('/').strip_prefix(&prefix) else { return };
         let mut parts = rest.splitn(2, '/');
         let Some(first) = parts.next().filter(|n| !n.is_empty()) else { return };
@@ -177,27 +177,28 @@ pub fn list_dir(archive: &Path, inner: &str) -> Result<Vec<Item>, String> {
         };
         if let Some(s) = parts.next() {
             *dir = true;
-            if s.trim_end_matches('/').is_empty() { *time = e.time; }
+            if s.trim_end_matches('/').is_empty() { *time = stamp; }
         } else {
-            *size = e.usize;
-            *time = e.time;
+            *size = size_bytes;
+            *time = stamp;
         }
-    }).map_err(|e| e.to_string())?;
+    };
+    if super::seven::matches(archive) {
+        super::seven::list(archive, add)?;
+    } else {
+        let mut f = fs::File::open(archive).map_err(|e| e.to_string())?;
+        central_directory(&mut f, |name, e| add(&name, e.usize, e.time)).map_err(|e| e.to_string())?;
+    }
     Ok(rows.into_iter().map(|(name, (dir, size, time))| Item { name, dir, size, time }).collect())
 }
 
-/// `C:\a\b.zip\x\y` -> (`C:\a\b.zip`, "x/y"): a path that goes into a .zip FILE (so it is no real folder path). The
+/// `C:\a\b.zip\x\y` -> (`C:\a\b.zip`, "x/y"): a path that goes into a ZIP or 7z file (so it is no real folder path). The
 /// archive itself gives ("", ...).
 pub fn split_zip(p: &Path) -> Option<(PathBuf, String)> {
     let anc: Vec<&Path> = p.ancestors().collect();
-    let a = anc.iter().rev().find(|a| a.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")) && a.is_file())?;
+    let a = anc.iter().rev().find(|a| crate::jobs::is_archive(a) && a.is_file())?;
     let inner = p.strip_prefix(a).ok()?.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join("/");
     Some((a.to_path_buf(), inner))
-}
-
-/// A DOS time as FILETIME ticks (what the file list sorts and shows); 0 for none.
-pub fn dos_to_filetime(t: (u16, u16)) -> u64 {
-    from_dos(t).and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs() * 10_000_000 + 116_444_736_000_000_000)
 }
 
 /// Unpacks the archive into `out` (created) and gives files and folders their stored times. Stops at the first bad entry.
@@ -227,6 +228,7 @@ pub fn extract_some_with(archive: &Path, names: &[String], out: &Path, total: im
 }
 
 fn extract_where(archive: &Path, out: &Path, pick: impl Fn(&str) -> Option<String>, total: impl FnOnce(u64), mut step: impl FnMut(u64) -> bool) -> Result<(), String> {
+    if super::seven::matches(archive) { return super::seven::unpack(archive, out, pick, total, step); }
     let mut f = fs::File::open(archive).map_err(|e| e.to_string())?;
     let mut entries = vec![];
     central_directory(&mut f, |name, e| entries.push((name.into_owned(), e))).map_err(|e| e.to_string())?;

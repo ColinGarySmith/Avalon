@@ -3,10 +3,10 @@ use super::*;
 use std::cell::{Cell};
 
 pub const ROW_H: i32 = 36;
-pub const DETAILS_ROW_H: i32 = 40; // details row pitch: the row card plus its top and bottom margins
+pub const DETAILS_ROW_H: i32 = look::DETAIL_ROW;
 pub(crate) const CARD_X: i32 = 6; // inset of a details row card from the left edge and from the last column
-pub(crate) const CARD_TOP: i32 = 6; // margin above each details row card, also under the header
-pub(crate) const CARD_BOTTOM: i32 = 2; // margin below each details row card (8 px between two cards)
+pub(crate) const CARD_TOP: i32 = if look::COMPACT { 1 } else { 6 };
+pub(crate) const CARD_BOTTOM: i32 = if look::COMPACT { 1 } else { 2 };
 pub(crate) const GRID_GAP_X: i32 = 12; // extra margin between thumbnail grid cells
 pub(crate) const GRID_GAP_Y: i32 = 6; // extra margin between thumbnail grid rows
 pub(crate) const GRID_CARD_X: i32 = 6; // margin between a grid item card and its cell side
@@ -184,14 +184,33 @@ pub unsafe fn begin_rename(list: HWND, edit: HWND, item: usize, is_dir: bool, na
     let himl = SendMessageW(list, LVM_GETIMAGELIST, LVSIL_SMALL as usize, 0);
     let (mut iw, mut ih) = (0, 0);
     ImageList_GetIconSize(himl as _, &mut iw, &mut ih);
-    let left = r.left + sc(16) + iw + sc(12);
-    let right = (r.left + cw0 - sc(12)).max(left + sc(48));
-    let eh = sc(20).min((r.bottom - r.top - sc(8)).max(sc(16)));
-    let top = (r.top + r.bottom - eh) / 2;
-    let er = rc(left, top, right, top + eh);
+    let face = list_fonts().0;
+    let cell = name_cell(r, r.left + cw0, iw);
+    let er = if look::COMPACT {
+        // Single-line EDIT starts at its top. Centre its actual font in the
+        // painted name cell, leaving room for the outline before the divider.
+        let mut metrics: TEXTMETRICW = std::mem::zeroed();
+        let dc = GetDC(edit);
+        let old = SelectObject(dc, face as HFONT);
+        GetTextMetricsW(dc, &mut metrics);
+        SelectObject(dc, old);
+        ReleaseDC(edit, dc);
+        let height = metrics.tmHeight.max(1).min((cell.bottom - cell.top - 2).max(1));
+        let top = cell.top + (cell.bottom - cell.top - height) / 2;
+        rc(cell.left, top, cell.right.max(cell.left + 1), top + height)
+    } else {
+        let eh = sc(20).min((r.bottom - r.top - sc(8)).max(sc(16)));
+        let top = (r.top + r.bottom - eh) / 2;
+        rc(cell.left, top, cell.right.max(cell.left + sc(48)), top + eh)
+    };
     EDIT_ROW.set(item as isize);
     EDIT_RECT.set(er);
-    SendMessageW(edit, WM_SETFONT, list_fonts().0 as usize, 1);
+    SendMessageW(edit, WM_SETFONT, face as usize, 0);
+    if look::COMPACT {
+        let ex = GetWindowLongPtrW(edit, GWL_EXSTYLE);
+        SetWindowLongPtrW(edit, GWL_EXSTYLE, ex & !((WS_EX_CLIENTEDGE | WS_EX_STATICEDGE) as isize));
+        SendMessageW(edit, 0x00D3, 3, 0); // EM_SETMARGINS, both margins zero
+    }
     let style = GetWindowLongPtrW(edit, GWL_STYLE);
     SetWindowLongPtrW(edit, GWL_STYLE, style & !(WS_BORDER as isize));
     SetWindowPos(edit, ptr::null_mut(), er.left, er.top, er.right - er.left, er.bottom - er.top, SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
@@ -217,6 +236,9 @@ pub unsafe fn end_rename(list: HWND) {
 }
 
 pub(crate) fn list_fonts() -> (isize, isize) {
-    if FONTS.get().0 == 0 { FONTS.set((font(14, 400, ui_face()), font(13, 400, ui_face()))); }
+    if FONTS.get().0 == 0 {
+        let (name, detail) = if look::COMPACT { (look::FONT, look::FONT) } else { (14, 13) };
+        FONTS.set((font(name, 400, ui_face()), font(detail, 400, ui_face())));
+    }
     FONTS.get()
 }

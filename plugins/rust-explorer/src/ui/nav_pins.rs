@@ -9,8 +9,7 @@ pub const NAV_W: i32 = 232;
 pub(crate) const NAV_MIN_W: i32 = 140;
 pub(crate) const NAV_MAX_W: i32 = 480;
 pub(crate) const NAV_GRIP: i32 = 6; // right-edge drag zone in DIP
-pub(crate) const NAV_ROW: i32 = 34;
-pub(crate) const NAV_HEAD: i32 = 32;
+pub(crate) use look::{NAV_ROW, NAV_HEAD, NAV_DRIVE};
 
 pub(crate) fn clamp_nav_w(dip: i32, cw: i32, scale: f32) -> i32 {
     let max_for_win = if scale > 0.0 { ((cw as f32 / scale).round() as i32 - 320).clamp(NAV_MIN_W, NAV_MAX_W) } else { NAV_MAX_W };
@@ -20,9 +19,13 @@ pub(crate) fn clamp_nav_w(dip: i32, cw: i32, scale: f32) -> i32 {
 #[derive(PartialEq)]
 pub(crate) struct NavItem { pub(crate) title: String, pub(crate) path: PathBuf, pub(crate) glyph: &'static str, pub(crate) cap: Option<(u64, u64)> } // empty path = section heading; cap = (free, total) bytes of a drive
 
-pub(crate) const NAV_DRIVE: i32 = 52; // a drive row also shows how full it is
 
-pub(crate) fn nav_h(it: &NavItem) -> i32 {
+pub(crate) fn nav_h(index: usize, it: &NavItem) -> i32 {
+    // Keep the underlying pin indices stable for saved ordering and drop targets.
+    if index < FIRST_PIN + PIN_COUNT.get() && !preferences::nav_visible(4) { return 0; }
+    if it.path.as_os_str().is_empty() && !preferences::nav_visible(3) { return 0; }
+    let fixed = match it.glyph { "\u{E80F}" => Some(0), "\u{E74D}" => Some(1), "\u{E7F4}" if it.path == std::path::Path::new(THIS_PC) => Some(2), _ => None };
+    if fixed.is_some_and(|i| !preferences::nav_visible(i)) { return 0; }
     sc(if it.path.as_os_str().is_empty() { NAV_HEAD } else if it.cap.is_some() { NAV_DRIVE } else { NAV_ROW })
 }
 
@@ -110,7 +113,7 @@ pub(crate) fn pin_gap(y: i32) -> usize {
     NAV.with_borrow(|n| {
         let mut gap = 0;
         for (i, it) in n.iter().enumerate().take(FIRST_PIN + PIN_COUNT.get()) {
-            let hgt = nav_h(it);
+            let hgt = nav_h(i, it);
             if is_pin(i) && y >= top + hgt / 2 { gap += 1; }
             top += hgt;
         }
@@ -206,7 +209,7 @@ pub fn nav_window() -> isize { NAVWND.get() }
 pub fn nav_at(y: i32) -> Option<(usize, PathBuf)> { nav_hit(y).and_then(|i| nav_path(i).map(|p| (i, p))) }
 
 /// A folder dropped on an empty part of the pane (the Quick access heading, the space around the items) is pinned there.
-pub fn nav_pin_zone(y: i32) -> bool { y >= 0 && nav_hit(y).is_none() }
+pub fn nav_pin_zone(y: i32) -> bool { preferences::nav_visible(4) && y >= 0 && nav_hit(y).is_none() }
 
 /// Lights the Quick access heading while a folder is dragged over the pane.
 pub fn nav_pin_hot(on: bool) {

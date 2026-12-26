@@ -1,6 +1,6 @@
 //! rust-explorer --bin: sorting, layout metrics, header painting, and row drawing.
 
-use super::ui::selected;
+
 use super::*;
 use crate::{icon_of, name_key, put, size_text, sort_by};
 use windows_sys::Win32::Graphics::Gdi::*;
@@ -29,7 +29,7 @@ pub(super) fn matches(it: &Item, q: &str) -> bool {
 
 pub(super) fn rc(l: i32, t: i32, r: i32, b: i32) -> RECT { RECT { left: l, top: t, right: r, bottom: b } }
 pub(super) fn inside(r: &RECT, x: i32, y: i32) -> bool { x >= r.left && x < r.right && y >= r.top && y < r.bottom }
-pub(super) fn title() -> &'static str { t!("Корзина", "Recycle Bin", ja: "ごみ箱", pt: "Lixeira", zh: "回收站", es: "Papelera de reciclaje", de: "Papierkorb", fr: "Corbeille", tr: "Geri Dönüşüm Kutusu", tw: "資源回收筒", ko: "휴지통", uk: "Кошик") }
+pub(crate) fn title() -> &'static str { t!("Корзина", "Recycle Bin", ja: "ごみ箱", pt: "Lixeira", zh: "回收站", es: "Papelera de reciclaje", de: "Papierkorb", fr: "Corbeille", tr: "Geri Dönüşüm Kutusu", tw: "資源回收筒", ko: "휴지통", uk: "Кошик") }
 
 pub(super) fn fonts() -> [HFONT; 4] {
     if FONTS.get()[0] == 0 {
@@ -53,24 +53,34 @@ pub(super) fn glyph(id: usize) -> &'static str {
     match id { RESTORE => "\u{E7A7}", DELETE => "\u{E74D}", RESTORE_ALL => "\u{E777}", _ => "\u{E894}" }
 }
 
-pub(super) fn count() -> usize { ITEMS.with_borrow(|v| v.len()) }
+pub(crate) fn count() -> usize { ITEMS.with_borrow(|v| v.len()) }
 
 pub(super) fn enabled(id: usize) -> bool {
     if LOADING.get() { return false; }
-    match id { RESTORE | DELETE => !selected().is_empty(), _ => count() > 0 }
+    match id { RESTORE | DELETE => put(LIST.get(), LVM_GETSELECTEDCOUNT, 0, 0) > 0, _ => count() > 0 }
+}
+
+pub(super) fn header_height() -> i32 {
+    if EDIT.get().is_null() { 0 } else if crate::ui::look::COMPACT { 86 } else { 136 }
 }
 
 /// The header buttons, in a row under the title, as wide as their labels.
 pub(super) unsafe fn buttons(h: HWND) -> Vec<(usize, RECT)> {
+    if EDIT.get().is_null() { return vec![]; }
     let dc = GetDC(h);
     let of = SelectObject(dc, fonts()[1] as _);
-    let (y0, y1) = (crate::ui::sc(84), crate::ui::sc(120));
-    let mut x = crate::ui::sc(20);
+    let (y0, y1) = if crate::ui::look::COMPACT { (crate::ui::sc(46), crate::ui::sc(74)) }
+        else { (crate::ui::sc(84), crate::ui::sc(120)) };
+    let mut cr: RECT = std::mem::zeroed();
+    GetClientRect(h, &mut cr);
+    let mut x = crate::ui::sc(if crate::ui::look::COMPACT { 12 } else { 20 });
     let v: Vec<(usize, RECT)> = BTNS.iter().map(|&id| {
         let s: Vec<u16> = label(id).encode_utf16().collect();
         let mut sz: SIZE = std::mem::zeroed();
         GetTextExtentPoint32W(dc, s.as_ptr(), s.len() as i32, &mut sz);
-        let width = crate::ui::sc(14) + crate::ui::sc(16) + crate::ui::sc(8) + sz.cx + crate::ui::sc(16);
+        let width = if crate::ui::look::COMPACT {
+            (sz.cx + crate::ui::sc(24)).min(((cr.right - crate::ui::sc(64)) / 4).max(1))
+        } else { crate::ui::sc(14) + crate::ui::sc(16) + crate::ui::sc(8) + sz.cx + crate::ui::sc(16) };
         let r = rc(x, y0, x + width, y1);
         x += width + crate::ui::sc(8);
         (id, r)
@@ -78,14 +88,6 @@ pub(super) unsafe fn buttons(h: HWND) -> Vec<(usize, RECT)> {
     SelectObject(dc, of);
     ReleaseDC(h, dc);
     v
-}
-
-/// The search pill, top right.
-pub(super) unsafe fn search_rect(h: HWND) -> RECT {
-    let mut cr: RECT = std::mem::zeroed();
-    GetClientRect(h, &mut cr);
-    let right = cr.right - crate::ui::sc(20);
-    rc((right - crate::ui::sc(360)).max(crate::ui::sc(300)), crate::ui::sc(28), right, crate::ui::sc(64))
 }
 
 /// "Scanning the Recycle Bin…" while the folders are listed, then "Loading 12,400 / 27,259 (45%)".
@@ -122,28 +124,35 @@ pub(super) unsafe fn paint(h: HWND) {
     let b = CreateSolidBrush(pal.bg);
     FillRect(dc, &cr, b);
     DeleteObject(b as _);
-    winrust_common::style::backdrop(dc, cr, crate::ui::sc(100) as f32 / 100.0);
+    crate::ui::backdrop(dc, cr);
     SetBkMode(dc, TRANSPARENT as i32);
     let [f_title, f_body, f_small, f_glyph] = fonts();
-    // the bin's own icon, full or empty, on a soft tile
-    let tile = rc(crate::ui::sc(20), crate::ui::sc(24), crate::ui::sc(20) + crate::ui::sc(44), crate::ui::sc(68));
-    crate::ui::fill(dc, tile, mix(pal.bg, pal.text, 0.07), crate::ui::sc(12));
-    if BIG_ICON.get() == 0 {
-        let mut si: SHSTOCKICONINFO = std::mem::zeroed();
-        si.cbSize = size_of::<SHSTOCKICONINFO>() as u32;
-        let id = if count() > 0 { SIID_RECYCLERFULL } else { SIID_RECYCLER };
-        if SHGetStockIconInfo(id, SHGSI_ICON | SHGSI_LARGEICON, &mut si) >= 0 { BIG_ICON.set(si.hIcon as isize); }
+    let of = SelectObject(dc, f_body as _);
+    let compact = crate::ui::look::COMPACT;
+    let sr = if EDIT.get().is_null() { rc(0, 0, 0, 0) } else { super::standalone::search_rect(h) };
+    if compact && !EDIT.get().is_null() {
+        crate::ui::text(dc, &summary(), rc(crate::ui::sc(12), sr.top, sr.left - crate::ui::sc(6), sr.bottom), pal.text, DT_LEFT);
+    } else if !compact {
+        // the bin's own icon, full or empty, on a soft tile
+        let tile = rc(crate::ui::sc(20), crate::ui::sc(24), crate::ui::sc(20) + crate::ui::sc(44), crate::ui::sc(68));
+        crate::ui::fill(dc, tile, mix(pal.bg, pal.text, 0.07), crate::ui::sc(12));
+        if BIG_ICON.get() == 0 {
+            let mut si: SHSTOCKICONINFO = std::mem::zeroed();
+            si.cbSize = size_of::<SHSTOCKICONINFO>() as u32;
+            let id = if count() > 0 { SIID_RECYCLERFULL } else { SIID_RECYCLER };
+            if SHGetStockIconInfo(id, SHGSI_ICON | SHGSI_LARGEICON, &mut si) >= 0 { BIG_ICON.set(si.hIcon as isize); }
+        }
+        let isz = crate::ui::sc(32);
+        DrawIconEx(dc, tile.left + (crate::ui::sc(44) - isz) / 2, tile.top + (crate::ui::sc(44) - isz) / 2, BIG_ICON.get() as HICON, isz, isz, 0, ptr::null_mut(), DI_NORMAL);
+        let tx = tile.right + crate::ui::sc(14);
+        SelectObject(dc, f_title as _);
+        crate::ui::text(dc, title(), rc(tx, crate::ui::sc(22), cr.right, crate::ui::sc(48)), pal.text, DT_LEFT);
+        SelectObject(dc, f_small as _);
+        crate::ui::text(dc, &summary(), rc(tx, crate::ui::sc(48), cr.right, crate::ui::sc(70)), pal.dim, DT_LEFT);
     }
-    let isz = crate::ui::sc(32);
-    DrawIconEx(dc, tile.left + (crate::ui::sc(44) - isz) / 2, tile.top + (crate::ui::sc(44) - isz) / 2, BIG_ICON.get() as HICON, isz, isz, 0, ptr::null_mut(), DI_NORMAL);
-    let tx = tile.right + crate::ui::sc(14);
-    let of = SelectObject(dc, f_title as _);
-    crate::ui::text(dc, title(), rc(tx, crate::ui::sc(22), cr.right, crate::ui::sc(48)), pal.text, DT_LEFT);
-    SelectObject(dc, f_small as _);
-    crate::ui::text(dc, &summary(), rc(tx, crate::ui::sc(48), cr.right, crate::ui::sc(70)), pal.dim, DT_LEFT);
     // a thin bar along the header while the bin is being scanned, so a full bin shows how far it is
-    if LOADING.get() {
-        let bar = rc(crate::ui::sc(20), crate::ui::sc(126), cr.right - crate::ui::sc(20), crate::ui::sc(130));
+    if LOADING.get() && !EDIT.get().is_null() {
+        let bar = rc(crate::ui::sc(20), crate::ui::sc(header_height() - 5), cr.right - crate::ui::sc(20), crate::ui::sc(header_height() - 2));
         crate::ui::fill(dc, bar, mix(pal.bg, pal.text, 0.08), crate::ui::sc(2));
         let total = TOTAL.load(Relaxed);
         if total > 0 {
@@ -152,12 +161,7 @@ pub(super) unsafe fn paint(h: HWND) {
             if w > 0 { crate::ui::fill(dc, rc(bar.left, bar.top, bar.left + w as i32, bar.bottom), pal.accent, crate::ui::sc(2)); }
         }
     }
-    // the search pill around the edit box: an accent ring while it has the focus
-    let sr = search_rect(h);
-    if GetFocus() == EDIT.get() { crate::ui::fill(dc, sr, pal.accent, crate::ui::sc(12)); }
-    crate::ui::fill(dc, rc(sr.left + 2, sr.top + 2, sr.right - 2, sr.bottom - 2), crate::ui::pill(), crate::ui::sc(10));
-    SelectObject(dc, f_glyph as _);
-    crate::ui::text(dc, "\u{E721}", rc(sr.left + crate::ui::sc(14), sr.top, sr.left + crate::ui::sc(34), sr.bottom), pal.dim, DT_LEFT);
+    if !EDIT.get().is_null() { super::standalone::paint_search(dc, sr, f_glyph); }
     // pill buttons: restore in the accent colour, the rest plain; greyed when they have nothing to act on
     for (id, r) in buttons(h) {
         let (en, hot) = (enabled(id), HOT.get() == id);
@@ -166,7 +170,12 @@ pub(super) unsafe fn paint(h: HWND) {
             RESTORE => (if hot { mix(pal.accent, 0xFF_FFFF, 0.12) } else { pal.accent }, 0xFF_FFFF),
             _ => (mix(pal.bg, pal.text, if hot { 0.13 } else { 0.08 }), pal.text),
         };
-        crate::ui::fill(dc, r, bg, crate::ui::sc(10));
+        crate::ui::fill(dc, r, bg, if crate::ui::look::COMPACT { 0 } else { crate::ui::sc(10) });
+        if crate::ui::look::COMPACT {
+            SelectObject(dc, f_body as _);
+            crate::ui::text(dc, label(id), r, if id == RESTORE && en { pal.bg } else { fg }, DT_CENTER);
+            continue;
+        }
         SelectObject(dc, f_glyph as _);
         crate::ui::text(dc, glyph(id), rc(r.left + crate::ui::sc(14), r.top, r.left + crate::ui::sc(30), r.bottom), fg, DT_LEFT);
         SelectObject(dc, f_body as _);
@@ -253,7 +262,14 @@ pub(super) unsafe fn draw(lp: LPARAM) -> LRESULT {
             let himl = put(list, LVM_GETIMAGELIST, LVSIL_SMALL as usize, 0);
             let (mut iw, mut ih) = (0, 0);
             ImageList_GetIconSize(himl as _, &mut iw, &mut ih);
-            if icon >= 0 { ImageList_Draw(himl as _, icon, dc, x[0] + crate::ui::sc(16), (r.top + r.bottom - ih) / 2, ILD_TRANSPARENT); }
+            if icon >= 0 {
+                let left = x[0] + crate::ui::sc(16);
+                let top = (r.top + r.bottom - ih) / 2;
+                if !crate::ui::look::COMPACT || !crate::ui::preferences::tint()
+                    || !crate::ui::tint::draw(himl as _, icon, dc, rc(left, top, left + iw, top + ih)) {
+                    ImageList_Draw(himl as _, icon, dc, left, top, ILD_TRANSPARENT);
+                }
+            }
             SetBkMode(dc, TRANSPARENT as i32);
             let of = SelectObject(dc, f_body as _);
             crate::ui::text(dc, &name, rc(x[0] + crate::ui::sc(16) + iw + crate::ui::sc(12), r.top, x[1] - crate::ui::sc(8), r.bottom), pal.text, DT_LEFT);

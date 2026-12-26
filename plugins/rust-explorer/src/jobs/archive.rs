@@ -125,18 +125,6 @@ pub fn extract_names(h: isize, archive: PathBuf, names: Vec<String>, out: PathBu
     })
 }
 
-/// A 7z entry's data that stops when the job is cancelled (and waits while it is paused).
-struct Stoppable<'a>(&'a mut dyn std::io::Read, &'a Progress);
-
-impl std::io::Read for Stoppable<'_> {
-    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        // not `Interrupted`: io::copy would just try again
-        if !self.1.wait() { return Err(std::io::Error::other("cancelled")); }
-        self.0.read(buf)
-    }
-}
-
-/// Entry names that would land outside `out` are refused (zip-slip).
 #[cfg(test)]
 pub(super) fn extract_one(archive: &Path, out: &Path) -> Result<(), String> {
     extract_with(archive, out, &Progress::new(String::new()))
@@ -144,14 +132,5 @@ pub(super) fn extract_one(archive: &Path, out: &Path) -> Result<(), String> {
 
 fn extract_with(archive: &Path, out: &Path, p: &Progress) -> Result<(), String> {
     if !p.wait() { return Err(t!("Отменено", "Cancelled", ja: "キャンセルされました", pt: "Cancelado", zh: "已取消", es: "Cancelado", de: "Abgebrochen", fr: "Annulé", tr: "İptal edildi", tw: "已取消", uk: "Скасовано").to_string()); }
-    let is7z = archive.extension().is_some_and(|e| e.eq_ignore_ascii_case("7z"));
-    if is7z {
-        let r = sevenz_rust2::decompress_file_with_extract_fn(archive, out, |entry, data, path| {
-            if !p.wait() { return Ok(false); }
-            sevenz_rust2::default_entry_extract_fn(entry, &mut Stoppable(data, p), path)
-        });
-        if p.cancelled() { return Err("cancelled".into()); }
-        return r.map_err(|e| e.to_string());
-    }
     crate::zipx::extract(archive, out, |t| _ = p.total_bytes.fetch_add(t, Relaxed), |n| { p.bytes.fetch_add(n, Relaxed); p.wait() })
 }

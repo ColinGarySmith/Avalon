@@ -22,6 +22,7 @@ pub struct Progress {
     pub bytes: AtomicU64,
     pub total_bytes: AtomicU64,
     cancel: AtomicBool, // the dialog's Cancel button / Esc: every job stops at its next step
+    reconnecting: AtomicBool,
     pause: AtomicBool, // the dialog's Pause button: workers wait at the next step
     conflicts: Conflicts,
     started: Instant,
@@ -35,7 +36,7 @@ impl Progress {
             what, current: Mutex::new(String::new()),
             files: 0.into(), total_files: 0.into(),
             bytes: 0.into(), total_bytes: 0.into(),
-            cancel: false.into(), pause: false.into(), conflicts: Conflicts::default(),
+            cancel: false.into(), reconnecting: false.into(), pause: false.into(), conflicts: Conflicts::default(),
             started: Instant::now(), paused_at_ms: 0.into(), paused_total_ms: 0.into(),
         })
     }
@@ -140,6 +141,7 @@ pub struct Snapshot {
     pub bytes: u64,
     pub total_bytes: u64,
     pub pct: u32,
+    pub reconnecting: bool,
     pub paused: bool,
     pub speed: u64, // bytes per second
     pub eta: Option<u64>, // seconds
@@ -167,7 +169,7 @@ fn snapshot_of(p: &Progress, live: bool) -> Snapshot {
         what: p.what.clone(),
         current: p.current.lock().ok().map(|s| s.clone()).unwrap_or_default(),
         files: if live { shown_files(f, tf) } else { f }, total_files: tf, bytes: b, total_bytes: tb,
-        pct: pct.min(100), paused: p.is_paused(), speed, eta,
+        pct: pct.min(100), paused: p.is_paused(), reconnecting: live && p.reconnecting.load(Relaxed), speed, eta,
     }
 }
 
@@ -235,9 +237,16 @@ pub fn toggle_pause() -> bool {
 
 mod archive;
 mod copy;
+mod smb;
 mod delete;
 mod under;
 mod volume;
+pub(crate) mod protected;
+pub(crate) mod batch;
+mod verified_move;
+pub(crate) mod journal;
+pub(crate) use walk::probe_write;
+pub(crate) mod resolved;
 mod walk;
 pub use archive::{zip, is_archive, extract, extract_names};
 #[cfg(test)]

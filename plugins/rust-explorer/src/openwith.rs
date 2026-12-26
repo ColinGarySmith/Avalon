@@ -1,5 +1,4 @@
-//! rust-explorer: "Open with…" (#667, #729). Windows' own picker needs Explorer as the shell (without it `openas` fails or leaves a
-//! 0x0 dummy window), so then we list the file type's handlers ourselves, like Explorer's "Open with" list, and run the chosen one.
+//! Avalon uses the searchable chooser directly. The installed plugin retains the Windows picker.
 #![allow(unsafe_op_in_unsafe_fn)]
 use super::*;
 use windows::{
@@ -166,8 +165,12 @@ pub(super) fn cant_start(h: HWND, what: &str) {
     warn(h, &tf!("Не удалось запустить {}", "Couldn't start {}", ja: "{} を起動できませんでした", pt: "Não foi possível iniciar {}", zh: "无法启动 {}", tw: "無法啟動 {}", uk: "Не вдалося запустити {}", what));
 }
 
-/// "Open with…" for one file. Windows' picker first (it works when Explorer is the shell); without Explorer our own list at the pointer.
+/// Use the local chooser even when Explorer is running alongside Avalon.
 pub(super) fn open_with(h: HWND, file: &Path) {
+    if cfg!(feature = "shell-preview") {
+        unsafe { appchooser::choose(h, file); }
+        return;
+    }
     let before = sh::top_windows();
     let r = unsafe { ShellExecuteW(h, w("openas").as_ptr(), w(&file.to_string_lossy()).as_ptr(), ptr::null(), ptr::null(), SW_SHOWNORMAL) } as usize;
     if r > 32 {

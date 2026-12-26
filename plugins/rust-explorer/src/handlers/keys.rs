@@ -91,7 +91,7 @@ pub(crate) unsafe fn handle_list_key(h: HWND, vk: u32, mods: u32) -> bool {
             Action::ExplorerSearch => search_focus(),
             Action::ExplorerAddress => address_focus(),
             Action::ExplorerToggleView => toggle_view(h),
-            Action::ExplorerNewTab => { tab_new(); reload(h); }
+            Action::ExplorerNewTab => { menus::quicknav::trail::new_tab(h); }
             Action::ExplorerCloseTab => tab_close(h),
             Action::ExplorerNextTab => {
                 let next = ST.with_borrow(|st| (st.active + 1) % st.tabs.len());
@@ -118,12 +118,10 @@ pub(crate) unsafe fn handle_list_key(h: HWND, vk: u32, mods: u32) -> bool {
             Action::ExplorerNewFolder => if !this_pc(&dir) && !in_zip() {
                 create_entry(h, &dir, true);
             }
-            Action::ExplorerToggleHidden => { SHOW_HIDDEN.fetch_xor(true, Relaxed); reload(h); }
-            Action::ExplorerRefresh => { // reload, then keep the selected rows (the renamed file) selected and in view
+            Action::ExplorerToggleHidden => { ui::preferences::toggle_hidden(h); }
+            Action::ExplorerRefresh => {
                 if showing_drives() { ui::nav_refresh(); }
-                let keep = if desk() { Vec::new() } else { paths.clone() };
-                reload(h);
-                if !desk() && !keep.is_empty() { select_paths(&keep); }
+                navigate::tabs::refresh_view(h);
             }
             _ => return false,
         }
@@ -138,7 +136,7 @@ pub(crate) unsafe fn handle_list_key(h: HWND, vk: u32, mods: u32) -> bool {
         } else {
             tf!("Вы действительно хотите безвозвратно удалить эти элементы ({})?", "Are you sure you want to permanently delete these {} items?", ja: "これらの {} 個の項目を完全に削除してもよろしいですか?", pt: "Tem certeza de que deseja excluir estes {} itens permanentemente?", zh: "确定要永久删除这 {} 个项目吗？", es: "¿Seguro que quieres eliminar estos {} elementos de forma permanente?", de: "Möchten Sie diese {} Elemente wirklich endgültig löschen?", fr: "Voulez-vous vraiment supprimer définitivement ces {} éléments ?", tr: "Bu {} öğeyi kalıcı olarak silmek istediğinizden emin misiniz?", tw: "確定要永久刪除這 {} 個項目嗎？", ko: "이 {}개 항목을 영구적으로 삭제하시겠습니까?", uk: "Ви дійсно хочете назавжди видалити ці елементи ({})?", paths.len())
         };
-        if MessageBoxW(h, w(&prompt).as_ptr(), w(title).as_ptr(), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES {
+        if crate::ui::confirm::ask(h, title, &prompt) {
             if paths.iter().all(|p| p.has_root() && fs::symlink_metadata(p).is_ok()) {
                 if !jobs::delete(h as isize, paths.clone()) { crate::undo::warn_busy(h); }
             } else if matches!(sh::fileop(h, sh::Op::Erase, &paths, &dir), sh::Outcome::Done) {
@@ -154,6 +152,7 @@ pub(crate) unsafe fn handle_list_key(h: HWND, vk: u32, mods: u32) -> bool {
     }
     if mods == (sc::MOD_CONTROL | sc::MOD_SHIFT) {
         if !desk() && matches!(vk, 0x31..=0x34 | 0x36) {
+            if menus::quicknav::enabled() || menus::quicknav::hold::temporary(ST.with_borrow(|s| s.list)) { menus::quicknav::set(h,false); }
             if vk == 0x36 { set_thumbs(h, false); } else { set_thumb_size(h, [256, 96, 48, viewmode::SMALL][vk as usize - 0x31]); }
             return true;
         }
@@ -165,7 +164,7 @@ pub(crate) unsafe fn handle_list_key(h: HWND, vk: u32, mods: u32) -> bool {
     }
     if mods == sc::MOD_SHIFT && vk == 0x2D && !this_pc(&dir) {
         paste(h, &dir);
-        reload(h);
+        if !jobs::busy() && !ui::searching() { navigate::tabs::refresh_view(h); }
         return true;
     }
     if mods == sc::MOD_CONTROL {
@@ -187,7 +186,7 @@ pub(crate) unsafe fn handle_list_key(h: HWND, vk: u32, mods: u32) -> bool {
             }
             0x56 if !this_pc(&dir) => {
                 paste(h, &dir);
-                reload(h);
+                if !jobs::busy() && !ui::searching() { navigate::tabs::refresh_view(h); }
                 return true;
             }
             _ => {}

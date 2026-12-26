@@ -1,7 +1,7 @@
 use super::*;
 use super::copy::{remove_entry};
 use super::volume::{io_threads};
-use super::walk::{JobError, JobProduct, begin, complete, spawn, walk_in};
+use super::walk::{JobError, JobProduct, begin, complete, spawn_for, walk_in};
 use std::{fs, path::{Path, PathBuf}, sync::{Arc, Mutex, atomic::{AtomicU64, Ordering::Relaxed}}};
 use winrust_common::{t, tf};
 use crate::undo::UndoAction;
@@ -11,7 +11,7 @@ use crate::undo::UndoAction;
 /// as links, never followed. Used for permanent deletes of large trees.
 pub fn delete(h: isize, from: Vec<PathBuf>) -> bool {
     let what = t!("Удаление", "Deleting", ja: "削除中", pt: "Excluindo", zh: "正在删除", es: "Eliminando", de: "Löschen", fr: "Suppression", tr: "Siliniyor", tw: "正在刪除", uk: "Видалення").to_string();
-    spawn(h, what, move |p| {
+    spawn_for(h, what, Some(crate::cur_dir()), move |p| {
         let mut entries = vec![];
         for src in &from {
             if !p.wait() { return Ok(JobProduct::Invalidate); }
@@ -142,7 +142,7 @@ pub(super) fn recycle_with(from: &[PathBuf], p: &Progress, mut delete: impl FnMu
 }
 
 pub fn recycle_delete(h: isize, from: Vec<PathBuf>) -> bool {
-    spawn(h, recycle_title(), move |p| {
+    spawn_for(h, recycle_title(), Some(crate::cur_dir()), move |p| {
         let r = recycle_queue(h, &from, p);
         let changed = !r.deleted.is_empty() || matches!(r.outcome, crate::sh::Outcome::Done);
         match (r.fresh.is_empty(), r.outcome) {

@@ -12,6 +12,7 @@ mod cache;
 mod fonts;
 mod glass;
 mod palette;
+pub mod phosphor;
 mod storage;
 mod themes;
 mod windows_looks;
@@ -36,9 +37,11 @@ pub use glass::{
     welcome_due_of, welcome_file, welcome_seen,
 };
 pub use palette::{
-    BAD, COLOR_NAMES, GOOD, MAC_LIGHT, PALS, Pal, WARN, card, custom_colors, mix, on_accent, pal,
+    BAD, COLOR_NAMES, GOOD, MAC_LIGHT, PALS, PREVIEW_PALETTE, Pal, WARN, card, custom_colors, mix, on_accent, pal,
     reset_custom, rgb, set_custom_color, try_reset_custom, try_set_custom_color,
 };
+
+pub const PREVIEW_FACE: &str = "Segoe UI";
 pub use storage::{SHARED_FILES, data_dir, data_file, is_writable};
 pub use themes::{Theme, reset_all, save_themes, themes, themes_from_text, themes_text};
 pub use windows_looks::{

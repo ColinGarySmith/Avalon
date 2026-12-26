@@ -50,9 +50,10 @@ pub(crate) const BIN: &str = "::{645FF040-5081-101B-9F08-00AA002F954E}";
 pub(crate) static BIN_FULL: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 thread_local! { pub(crate) static BIN_SHOWN: std::cell::Cell<u8> = const { std::cell::Cell::new(0) }; }
 pub(crate) const SIZE_UNKNOWN: u64 = u64::MAX; // a folder whose size the background walk has not found yet
+#[derive(Clone)]
 pub(crate) struct Row { pub(crate) name: String, pub(crate) dir: bool, pub(crate) size: u64, pub(crate) time: u64, pub(crate) icon: i32, pub(crate) thumb: i32, pub(crate) hdr: bool, pub(crate) grp: i8 } // size: SIZE_UNKNOWN = folder size not known yet; time: FILETIME ticks; thumb: -2 not asked, -1 asked, >=0 image-list index; grp: date group 0..7
 
-/// Back / forward trail of visited folders (one for the whole window, not per tab).
+/// Back / forward trail within a single tab.
 #[derive(Default)]
 pub(crate) struct Hist { pub(crate) v: Vec<PathBuf>, pub(crate) pos: usize }
 impl Hist {
@@ -71,19 +72,42 @@ impl Hist {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TabScroll { DetailsTop(i32), IconY(i32) }
 
-pub(crate) struct Tab { pub(crate) dir: PathBuf, pub(crate) scroll: Option<TabScroll>, pub(crate) selected: Option<Vec<PathBuf>> }
+#[derive(Clone, Default)]
+pub(crate) struct Place {
+    pub(crate) cascade: Option<PathBuf>,
+    pub(crate) nav_style: Option<crate::menus::quicknav::hold::Style>,
+    pub(crate) scroll: Option<TabScroll>,
+    pub(crate) anchor: Option<String>,
+    pub(crate) selected: Option<Vec<PathBuf>>,
+    pub(crate) query: Option<String>,
+    pub(crate) scope: Option<crate::finding::SearchScope>,
+}
+
+pub(crate) struct Tab {
+    pub(crate) dir: PathBuf,
+    pub(crate) trail: Hist,
+    pub(crate) places: std::collections::HashMap<usize, Place>,
+    pub(crate) results: Option<(Vec<Row>, String)>,
+}
 impl Tab {
-    pub(crate) fn new(dir: PathBuf) -> Self { Self { dir, scroll: None, selected: None } }
+    pub(crate) fn new(dir: PathBuf) -> Self {
+        let mut trail = Hist::default();
+        if !dir.as_os_str().is_empty() { trail.visit(dir.clone()); }
+        Self { dir, trail, places: Default::default(), results: None }
+    }
 
     pub(crate) fn set_dir(&mut self, dir: PathBuf) {
-        if self.dir != dir { self.scroll = None; self.selected = None; }
+        if self.dir != dir && !NAV.load(Relaxed) {
+            self.places.retain(|&pos, _| pos <= self.trail.pos);
+            self.trail.visit(dir.clone());
+        }
         self.dir = dir;
     }
 }
 
-pub(crate) struct State { pub(crate) list: HWND, pub(crate) main_list: HWND, pub(crate) glist: HWND, pub(crate) grouped_icons: bool, pub(crate) collapsed: u8, pub(crate) hidden: [Vec<Row>; 8], pub(crate) tab: HWND, pub(crate) edit: HWND, pub(crate) dir: PathBuf, pub(crate) rows: Vec<Row>, pub(crate) labels: Vec<String>, pub(crate) thumbs: bool, pub(crate) himl: isize, pub(crate) ghiml: isize, pub(crate) tabs: Vec<Tab>, pub(crate) active: usize, pub(crate) hist: Hist }
+pub(crate) struct State { pub(crate) list: HWND, pub(crate) main_list: HWND, pub(crate) glist: HWND, pub(crate) grouped_icons: bool, pub(crate) collapsed: u8, pub(crate) hidden: [Vec<Row>; 8], pub(crate) tab: HWND, pub(crate) edit: HWND, pub(crate) dir: PathBuf, pub(crate) rows: Vec<Row>, pub(crate) labels: Vec<String>, pub(crate) thumbs: bool, pub(crate) himl: isize, pub(crate) ghiml: isize, pub(crate) tabs: Vec<Tab>, pub(crate) active: usize, }
 thread_local! {
-    pub(crate) static ST: RefCell<State> = const { RefCell::new(State { list: 0 as _, main_list: 0 as _, glist: 0 as _, grouped_icons: false, collapsed: 0, hidden: [const { Vec::new() }; 8], tab: 0 as _, edit: 0 as _, dir: PathBuf::new(), rows: vec![], labels: vec![], thumbs: false, himl: 0, ghiml: 0, tabs: vec![], active: 0, hist: Hist { v: vec![], pos: 0 } }) };
+    pub(crate) static ST: RefCell<State> = const { RefCell::new(State { list: 0 as _, main_list: 0 as _, glist: 0 as _, grouped_icons: false, collapsed: 0, hidden: [const { Vec::new() }; 8], tab: 0 as _, edit: 0 as _, dir: PathBuf::new(), rows: vec![], labels: vec![], thumbs: false, himl: 0, ghiml: 0, tabs: vec![], active: 0,  }) };
 }
 pub(crate) static SORT_COL: AtomicUsize = AtomicUsize::new(0); // 0 name, 1 size, 2 modified
 pub(crate) static SORT_ASC: AtomicBool = AtomicBool::new(true);

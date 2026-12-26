@@ -89,7 +89,6 @@ pub(crate) fn grid_card_rect(item: RECT) -> RECT {
     rc(item.left + sc(GRID_CARD_X), item.top + sc(GRID_CARD_TOP), item.right - sc(GRID_CARD_X), item.bottom - sc(GRID_CARD_BOTTOM))
 }
 
-/// True when the client point is on a detail row card, or on a date heading row (which is still a clickable row).
 pub(crate) unsafe fn point_on_row(h: HWND, cr: RECT, pt: POINT) -> bool {
     if pt.y < 0 || pt.y >= cr.bottom { return false; }
     let mut ht: LVHITTESTINFO = std::mem::zeroed();
@@ -100,8 +99,8 @@ pub(crate) unsafe fn point_on_row(h: HWND, cr: RECT, pt: POINT) -> bool {
     if hdr { return pt.x >= 0 && pt.x < columns_right(cr.right); }
     let mut r = RECT { left: LVIR_BOUNDS as i32, ..std::mem::zeroed() };
     if SendMessageW(h, LVM_GETITEMRECT, i, &mut r as *mut _ as isize) == 0 { return false; }
-    let card = card_rect(r, cr);
-    pt.x >= card.left && pt.x < card.right && pt.y >= card.top && pt.y < card.bottom
+    let card = if preferences::full_row_select() { Some(card_rect(r, cr)) } else { detail_bounds(h, i, r) };
+    card.is_some_and(|card| inside(&card, pt.x, pt.y))
 }
 
 /// True when the client point is on a thumbnail grid item card; the gaps between the cards are margins.
@@ -181,8 +180,6 @@ pub unsafe fn start_margin_drag(list: HWND, pt: POINT) {
     MARQUEE.with_borrow_mut(|m| *m = Some(Marquee { hwnd: list, start: pt, cur: pt, base: selected, applied }));
 }
 
-/// Moves the margin drag to `pt`: selects the rows whose cards the box crosses (plus the Ctrl base rows) and repaints
-/// the old and new box regions.
 pub(crate) unsafe fn move_margin_drag(h: HWND, pt: POINT) {
     let Some((start, old_cur, base)) = MARQUEE.with_borrow(|m| m.as_ref().filter(|m| m.hwnd == h).map(|m| (m.start, m.cur, m.base.clone()))) else { return };
     let old_r = norm_rect(start, old_cur);
@@ -227,7 +224,10 @@ pub(crate) unsafe fn move_margin_drag(h: HWND, pt: POINT) {
                 if hdrs.get(i).copied().unwrap_or(false) { continue; }
                 let y = top_top + (i as i32 - top_idx) * row_h;
                 let (ctop, cbot) = (y + sc(CARD_TOP), y + row_h - sc(CARD_BOTTOM));
-                wanted[i] = cbot > new_r.top && ctop < new_r.bottom;
+                if cbot > new_r.top && ctop < new_r.bottom {
+                    wanted[i] = preferences::full_row_select() || detail_bounds(h, i, rc(tr.left, y, right, y + row_h))
+                        .is_some_and(|bounds| bounds.left < new_r.right && bounds.right > new_r.left);
+                }
             }
         }
     }
@@ -305,8 +305,7 @@ pub(crate) unsafe fn finish_margin_drag(h: HWND, release: bool, pt: Option<POINT
     if release && GetCapture() == h { ReleaseCapture(); }
 }
 
-/// Paints the drag box above the list: a translucent accent fill (the rows stay visible) and a crisp 1 px border,
-/// clipped to `clip`.
+/// Paints the drag box above the list, clipped to `clip`.
 pub(crate) unsafe fn draw_marquee(dc: HDC, clip: RECT, mut mr: RECT) {
     if mr.right == mr.left && mr.bottom > mr.top { mr.right += 1; } // a straight vertical drag still shows a 1 px box
     if mr.bottom == mr.top && mr.right > mr.left { mr.bottom += 1; }
@@ -314,18 +313,18 @@ pub(crate) unsafe fn draw_marquee(dc: HDC, clip: RECT, mut mr: RECT) {
     if mr.right <= clip.left || mr.left >= clip.right || mr.bottom <= clip.top || mr.top >= clip.bottom { return; }
     let saved = SaveDC(dc);
     IntersectClipRect(dc, clip.left, clip.top, clip.right, clip.bottom);
-    let (w, h) = (mr.right - mr.left, mr.bottom - mr.top);
-    let mdc = CreateCompatibleDC(dc);
-    let bmp = CreateCompatibleBitmap(dc, w, h);
-    let old = SelectObject(mdc, bmp);
-    let b = CreateSolidBrush(pal().accent);
-    FillRect(mdc, &rc(0, 0, w, h), b);
-    DeleteObject(b);
-    let bf = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 30, AlphaFormat: 0 };
-    AlphaBlend(dc, mr.left, mr.top, w, h, mdc, 0, 0, w, h, bf);
-    SelectObject(mdc, old);
-    DeleteObject(bmp);
-    DeleteDC(mdc);
+    if !look::COMPACT {
+        let (w, h) = (mr.right - mr.left, mr.bottom - mr.top);
+        let mdc = CreateCompatibleDC(dc);
+        let bmp = CreateCompatibleBitmap(dc, w, h);
+        let old = SelectObject(mdc, bmp);
+        fill(mdc, rc(0, 0, w, h), pal().accent, 0);
+        let bf = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 30, AlphaFormat: 0 };
+        AlphaBlend(dc, mr.left, mr.top, w, h, mdc, 0, 0, w, h, bf);
+        SelectObject(mdc, old);
+        DeleteObject(bmp);
+        DeleteDC(mdc);
+    }
     let line = mix(pal().accent, pal().text, 0.12);
     let t = sc(1).max(1);
     fill(dc, rc(mr.left, mr.top, mr.right, mr.top + t), line, 0);

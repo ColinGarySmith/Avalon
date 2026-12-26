@@ -75,10 +75,14 @@ impl IDropTarget_Impl for TabDrop_Impl {
         let copy = eff == DROPEFFECT_COPY;
         let paths: Vec<PathBuf> = to_do(paths, &to, copy).into_iter().filter(|p| !to.starts_with(p)).collect();
         if paths.is_empty() || eff == DROPEFFECT_NONE { return Ok(()); }
-        if crate::undo::shell_paste(self.main as *mut c_void, !copy, &paths, &to) {
-            unsafe { *e = eff };
+        if crate::actions::drop_paths(self.main as *mut c_void, copy, paths, &to) {
+            // An asynchronous move owns source removal. Never invite a second
+            // deletion by the OLE source, especially before consent or on Cancel.
+            unsafe { *e = if !copy && (crate::jobs::busy() || crate::copy_conflicts::pending()) { DROPEFFECT_NONE } else { eff } };
         }
-        unsafe { let _ = PostMessageW(Some(HWND(self.main as *mut c_void)), WM_APP, WPARAM(0), LPARAM(0)); }
+        if !crate::jobs::busy() && !crate::copy_conflicts::pending() {
+            unsafe { let _ = PostMessageW(Some(HWND(self.main as *mut c_void)), WM_APP, WPARAM(0), LPARAM(0)); }
+        }
         Ok(())
     }
 }

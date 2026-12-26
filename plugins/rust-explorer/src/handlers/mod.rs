@@ -54,7 +54,7 @@ pub(super) unsafe fn on_create(h: HWND) -> LRESULT {
             edit = CreateWindowExW(0, w("EDIT").as_ptr(), ptr::null(), WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL as u32, 0, 0, 0, 0, tab, 0 as _, inst, ptr::null());
             EDIT_OLD.store(SetWindowLongPtrW(edit, GWLP_WNDPROC, edit_proc as *const () as isize), std::sync::atomic::Ordering::Relaxed);
         }
-        let view = if desk() { LVS_ICON | WS_CLIPCHILDREN } else { LVS_REPORT };
+        let view = if desk() { LVS_ICON | WS_CLIPCHILDREN } else { LVS_REPORT | WS_CLIPCHILDREN };
         let mut glist: HWND = ptr::null_mut();
         let mut ghiml: isize = 0;
         let list = CreateWindowExW(0, w("SysListView32").as_ptr(), ptr::null(), WS_CHILD | WS_VISIBLE | view | if desk() { 0 } else { LVS_OWNERDATA } | LVS_EDITLABELS | LVS_SHOWSELALWAYS | LVS_SHAREIMAGELISTS, 0, 0, 0, 0, h, 0 as _, inst, ptr::null());
@@ -62,6 +62,7 @@ pub(super) unsafe fn on_create(h: HWND) -> LRESULT {
         let mut fi: SHFILEINFOW = std::mem::zeroed();
         let il = SHGetFileInfoW(w("C:\\").as_ptr(), 0, &mut fi, size_of::<SHFILEINFOW>() as u32, SHGFI_SYSICONINDEX | SHGFI_SMALLICON);
         put(list, LVM_SETIMAGELIST, LVSIL_SMALL as usize, il as isize);
+        if !desk() { ui::init_details_icons(); }
         if desk() {
             SetWindowTheme(list, w("Explorer").as_ptr(), ptr::null()); // modern translucent selection instead of classic solid blue
             apply_icon_size(list);
@@ -83,7 +84,8 @@ pub(super) unsafe fn on_create(h: HWND) -> LRESULT {
             let himl = ImageList_Create(thumb(), thumb(), ILC_COLOR32, 64, 64);
             put(list, LVM_SETIMAGELIST, LVSIL_NORMAL as usize, himl as isize);
             sh::start_thumbs(h as isize);
-            let thumbs = thumbs_marker().exists();
+            if !desk() { ui::preferences::init_hidden(); }
+            let thumbs = !menus::quicknav::enabled() && thumbs_marker().exists();
             THUMBS.store(thumbs, Relaxed);
             ST.with_borrow_mut(|st| { st.himl = himl as isize; st.thumbs = thumbs; });
             // the same columns, in the same order, as Explorer's details view
@@ -96,7 +98,7 @@ pub(super) unsafe fn on_create(h: HWND) -> LRESULT {
             preview::attach(list);
             // the grouped icon view: a real list view (not LVS_OWNERDATA) because only that draws, folds and unfolds the
             // system's own groups; it is shown instead of `list` while the folder is grouped by date in the icon view
-            glist = CreateWindowExW(0, w("SysListView32").as_ptr(), ptr::null(), WS_CHILD | LVS_ICON | LVS_EDITLABELS | LVS_SHOWSELALWAYS | LVS_SHAREIMAGELISTS, 0, 0, 0, 0, h, 0 as _, inst, ptr::null());
+            glist = CreateWindowExW(0, w("SysListView32").as_ptr(), ptr::null(), WS_CHILD | WS_CLIPCHILDREN | LVS_ICON | LVS_EDITLABELS | LVS_SHOWSELALWAYS | LVS_SHAREIMAGELISTS, 0, 0, 0, 0, h, 0 as _, inst, ptr::null());
             put(glist, LVM_SETEXTENDEDLISTVIEWSTYLE, 0, (LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER) as isize);
             // own image list with `GROUP_HEAD_PAD` blank pixels above each picture (see pad_group)
             let gl = ImageList_Create(thumb(), thumb() + ui::sc(GROUP_HEAD_PAD), ILC_COLOR32, 64, 64);
@@ -131,27 +133,31 @@ pub(super) unsafe fn on_create(h: HWND) -> LRESULT {
             classic::start(h);
         } else {
             shellwin::navigated(&cur_dir());
-            shellwin::register(h as isize);
+            if !panes::embedded() { shellwin::register(h as isize); }
         }
         0
 }
 
 pub(super) unsafe fn on_ui(h: HWND, wp: WPARAM, lp: LPARAM) -> LRESULT {
+        if matches!(wp,1 | 2 | 4..=7) { menus::quicknav::trail::close_overlay(); }
         match wp {
             1 => { let n = ST.with_borrow(|st| st.tabs.len()); if (lp as usize) < n { tab_select(h, lp as usize); } }
+            2 if panes::embedded() && ST.with_borrow(|s| s.tabs.len()==1) => { PostMessageW(h,WM_CLOSE,0,0); }
             2 => tab_close_at(h, lp as usize),
-            3 => tab_new(),
+            3 => menus::quicknav::trail::new_tab(h),
+            31 => ui::preferences::toggle_hidden(h),
             4 => nav(h, true),
             5 => nav(h, false),
             6 => { if let Some(p) = up_target(&cur_dir()) { load(h, p) } }
-            7 => { clear_shares(); ui::nav_refresh(); reload(h) }
+            7 => { clear_shares(); ui::nav_refresh(); navigate::tabs::refresh_view(h) }
             8 => viewmode::drop_down(h),
             9 => search_focus(),
+            10..=16 if recycle::visible() => {},
             10..=14 => {
                 let (list, dir, paths) = selected();
                 match wp {
                     10 | 11 if !paths.is_empty() => match real_paths(&paths) { Ok(p) => { let _ = sh::clip_set(h, &p, wp == 10 && !in_zip()); } Err(e) => warn(h, &e) },
-                    12 if !this_pc(&dir) => { paste(h, &dir); reload(h); }
+                    12 if !this_pc(&dir) => { paste(h, &dir); if !jobs::busy() && !copy_conflicts::pending() && !ui::searching() { navigate::tabs::refresh_view(h); } }
                     13 if !this_pc(&dir) && !in_zip() => {
                         let i = put(list, LVM_GETNEXTITEM, usize::MAX, LVNI_SELECTED as isize);
                         if i >= 0 { SetFocus(list); put(list, LVM_EDITLABELW, i as usize, 0); }
@@ -165,7 +171,7 @@ pub(super) unsafe fn on_ui(h: HWND, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 if console_dir(&dir) { if wp == 15 { open_ps(h, &dir) } else { open_admin(h, &dir, true) } }
             }
             20 if ui::nav_path(lp as usize).is_some_and(|p| p.as_os_str() == ui::MAPDRIVE) => {
-                // the dialog is the shell's wizard and stays open as long as the user likes: on a worker, then refresh the pane
+                // Keep the network provider's blocking connection request off the browser thread.
                 let hw = h as usize; // HWND is not Send
                 std::thread::spawn(move || {
                     map_drive_dialog(hw as HWND);
@@ -173,6 +179,7 @@ pub(super) unsafe fn on_ui(h: HWND, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 });
             }
             20 => { if let Some(p) = ui::nav_path(lp as usize) { if is_bin(&p) { activate(h, p, true); } else { open_path(h, p); } } } // a folder in the left pane
+            23..=26 if recycle::visible() => {},
             23 => bg_menu(h, None), // the folder menu: a long list leaves no empty spot to right-click (#320)
             24 => new_menu(h, ui::new_menu_anchor()), // the New button's drop-down
             25 => {
@@ -190,11 +197,12 @@ pub(super) unsafe fn on_ui(h: HWND, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 }
                 unsafe { InvalidateRect(tab, ptr::null(), 0); }
             }
+            30 => panes::toggle(h),
             26 => details::toggle(h), // the toolbar's details pane button
             27 => tab_move((lp as usize) & 0xffff, ((lp as usize) >> 16) & 0xffff), // a tab was dragged to a new place on the bar
             28 => tab_detach(h, lp as usize), // a tab was dragged out of the bar: open it in a new window
             29 => tab_give(h, lp as usize), // a tab was dropped on another explorer window: remove it, or close this window if it was the last
-            21 => { if let Some(p) = ui::crumb_path(lp as usize) { load(h, p); } } // a part of the path in the address pill
+            21 => { if let Some(p) = ui::crumb_path(lp as usize) { menus::quicknav::hold::breadcrumb(h,p); } } // a part of the path in the address pill
             _ => {}
         }
         0

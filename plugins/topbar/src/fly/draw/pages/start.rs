@@ -15,8 +15,13 @@ pub(in crate::fly::draw) unsafe fn paint_start(dc: HDC, _k: Kind, w: i32, h: i32
     if show_start_search() {
         // Search bar
         surface(dc, r(20, 20, w - 20, 56), card, sc(36));
-        SelectObject(dc, f_glyph);
-        text(dc, "\u{E721}", r(28, 20, 56, 56), pal().dim, DT_CENTER);
+        if crate::shell_preview::active() {
+            SelectObject(dc, f_txt);
+            text(dc, ">", r(28, 20, 56, 56), pal().accent, DT_CENTER);
+        } else {
+            SelectObject(dc, f_glyph);
+            text(dc, "\u{E721}", r(28, 20, 56, 56), pal().dim, DT_CENTER);
+        }
         SelectObject(dc, f_txt);
         let field = r(64, 20, w - 64, 56);
         if !ime::paint(dc, &q, field) {

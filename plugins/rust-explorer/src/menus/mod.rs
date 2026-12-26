@@ -58,11 +58,38 @@ pub(super) fn zip_menu(h: HWND, paths: &[PathBuf]) {
 /// The short menu for the selection: WinRust's own, so it shows at once. `extra` = the items the long menu has on top,
 /// their labels are reused here. Returns `(picked_id, share_entries)` (id 0: none).
 pub(super) fn quick_menu(h: HWND, paths: &[PathBuf], extra: &[(u32, &str)], at: Option<POINT>) -> (u32, Vec<share::ShareEntry>) {
-    let single = paths.len() == 1;
+    let (rows, entries) = commands(paths, extra);
     unsafe {
         let m = CreatePopupMenu();
-        let add = |id: u32, glyph: &'static str, label: &str| menu::item(m, id as usize, glyph, label, false);
-        let reuse = |id: u32, glyph: &'static str| if let Some(&(_, label)) = extra.iter().find(|e| e.0 == id) { add(id, glyph, label) };
+        for row in rows {
+            if row.id == column::SHARE {
+                let sub = CreatePopupMenu();
+                for e in &entries {
+                    if e.sep_before { menu::sep(sub); }
+                    menu::item(sub, e.id as usize, e.glyph, &e.label, false);
+                }
+                menu::submenu(m, row.glyph, &row.label, sub);
+            } else if row.id == 0 { menu::sep(m); }
+            else { menu::item(m, row.id as usize, row.glyph, &row.label, false); }
+        }
+        (menu::track_at(h, m, at) as u32, entries)
+    }
+}
+
+pub(crate) mod column;
+pub(crate) mod quicknav;
+use column::Command;
+
+fn commands(paths: &[PathBuf], extra: &[(u32, &str)]) -> (Vec<Command>, Vec<share::ShareEntry>) {
+    let single = paths.len() == 1;
+    let mut rows = vec![];
+    {
+        let mut add = |id: u32, glyph: &'static str, label: &str| rows.push(Command { id, glyph, label: label.into(), divider: false });
+        macro_rules! reuse {
+            ($id:expr, $glyph:expr) => {
+                if let Some(&(_, label)) = extra.iter().find(|e| e.0 == $id) { add($id, $glyph, label) }
+            };
+        }
         if single || paths.iter().all(|p| p.is_file()) {
             add(MENU_OPEN, "\u{E8E5}", open_label());
         }
@@ -76,32 +103,33 @@ pub(super) fn quick_menu(h: HWND, paths: &[PathBuf], extra: &[(u32, &str)], at: 
                 add(MENU_EDIT, "\u{E70F}", t!("Изменить", "Edit", ja: "編集", pt: "Editar", zh: "编辑", es: "Editar", de: "Bearbeiten", fr: "Modifier", tr: "Düzenle", tw: "編輯", ko: "편집", uk: "Змінити"));
             }
         }
-        reuse(MENU_OPEN_TAB, "\u{E8A7}");
+        reuse!(MENU_OPEN_TAB, "\u{E8A7}");
         if single && paths[0].is_file() {
             add(MENU_OPEN_WITH, "\u{E7AC}", t!("Открыть с помощью…", "Open with…", pt: "Abrir com…", zh: "打开方式…", es: "Abrir con…", de: "Öffnen mit…", fr: "Ouvrir avec…", tw: "開啟檔案…", uk: "Відкрити за допомогою…"));
         }
-        reuse(MENU_WALLPAPER, "\u{E7F4}");
+        reuse!(MENU_WALLPAPER, "\u{E7F4}");
         if single && link_target(&paths[0]).is_some() {
             add(MENU_LOCATION, "\u{E838}", t!("Открыть расположение файла", "Open file location", ja: "ファイルの場所を開く", pt: "Abrir local do arquivo", zh: "打开文件所在的位置", es: "Abrir ubicación del archivo", de: "Dateispeicherort öffnen", fr: "Ouvrir l’emplacement du fichier", tw: "開啟檔案位置", uk: "Відкрити розташування файлу"));
         }
-        menu::sep(m);
+        add(0, "", "");
         add(MENU_CUT, "\u{E8C6}", t!("Вырезать", "Cut", ja: "切り取り", pt: "Recortar", zh: "剪切", es: "Cortar", de: "Ausschneiden", fr: "Couper", tw: "剪下", uk: "Вирізати"));
         add(MENU_COPY, "\u{E8C8}", t!("Копировать", "Copy", ja: "コピー", pt: "Copiar", zh: "复制", es: "Copiar", de: "Kopieren", fr: "Copier", tr: "Kopyala", tw: "複製", uk: "Копіювати"));
         add(MENU_COPY_PATH, "\u{E71B}", copy_path_label());
-        let share_entries = share::append_submenu(m, paths);
-        reuse(MENU_RENAME, "\u{E8AC}");
+        let share_entries = share::build_entries(paths);
+        if !share_entries.is_empty() { add(column::SHARE, "\u{E72D}", share::share_label()); }
+        reuse!(MENU_RENAME, "\u{E8AC}");
         add(MENU_DELETE, "\u{E74D}", t!("Удалить", "Delete", ja: "削除", pt: "Excluir", zh: "删除", es: "Eliminar", de: "Löschen", fr: "Supprimer", tr: "Sil", tw: "刪除", uk: "Видалити"));
-        menu::sep(m);
-        reuse(MENU_EXTRACT, "\u{E896}");
-        reuse(MENU_ZIP, "\u{E8B7}");
-        reuse(if extra.iter().any(|e| e.0 == MENU_TERM) { MENU_TERM } else { MENU_CMD }, "\u{E756}");
-        reuse(MENU_CODE, "\u{E943}");
-        reuse(MENU_PIN, "\u{E718}");
-        menu::sep(m);
-        reuse(MENU_CALC_SIZE, "\u{E9D9}");
+        add(0, "", "");
+        reuse!(MENU_EXTRACT, "\u{E896}");
+        reuse!(MENU_ZIP, "\u{E8B7}");
+        reuse!(if extra.iter().any(|e| e.0 == MENU_TERM) { MENU_TERM } else { MENU_CMD }, "\u{E756}");
+        reuse!(MENU_CODE, "\u{E943}");
+        reuse!(MENU_PIN, "\u{E718}");
+        add(0, "", "");
+        reuse!(MENU_CALC_SIZE, "\u{E9D9}");
         add(MENU_PROPERTIES, "\u{E946}", properties_label());
         add(MENU_MORE, "\u{E712}", more_label());
-        (menu::track_at(h, m, at) as u32, share_entries)
+        (rows, share_entries)
     }
 }
 
@@ -126,33 +154,7 @@ fn run_verb(h: HWND, path: &Path, verb: &str) {
 /// The menu for the selection: the short one first, the shell's own behind "Show more options".
 pub(super) fn item_menu(h: HWND, dir: &Path, paths: &[PathBuf], at: Option<POINT>) {
     if zipx::split_zip(dir).is_some() { return zip_menu(h, paths); }
-    let mut extra = vec![
-        (MENU_CMD, cmd_label()),
-        (MENU_ZIP, t!("Сжать в ZIP", "Compress to ZIP", ja: "ZIP に圧縮", pt: "Compactar em ZIP", zh: "压缩为 ZIP", es: "Comprimir en ZIP", de: "In ZIP-Datei komprimieren", fr: "Compresser en ZIP", tr: "ZIP olarak sıkıştır", tw: "壓縮為 ZIP", uk: "Стиснути в ZIP")),
-    ];
-    if !desk() && matches!(paths, [p] if p.is_dir()) { extra.insert(0, (MENU_OPEN_TAB, open_tab_label())); }
-    if !paths.is_empty() && code().is_some() && (paths.len() == 1 || paths.iter().all(|p| p.is_file())) {
-        extra.insert(1, (MENU_CODE, code_label()));
-    }
-    let here = match paths { [p] if p.is_dir() => p.as_path(), _ => dir };
-    if console_dir(here) {
-        if wt().is_some() { extra.insert(1, (MENU_TERM, term_label())); }
-        extra.splice(1..1, [(MENU_CMD_ADMIN, cmd_admin_label()), (MENU_PS_ADMIN, ps_admin_label())]);
-    } else {
-        extra.retain(|(id, _)| *id != MENU_CMD);
-    }
-    if paths.iter().all(|p| p.is_file() && jobs::is_archive(p)) {
-        extra.insert(0, (MENU_EXTRACT, t!("Извлечь сюда", "Extract here", ja: "ここに展開", pt: "Extrair aqui", zh: "解压到此处", es: "Extraer aquí", de: "Hier entpacken", fr: "Extraire ici", tr: "Buraya çıkar", tw: "解壓縮至此處", uk: "Розпакувати сюди")));
-    }
-    // the shell menu has no Rename here (it needs the shell's own folder view to answer it): the same edit box as F2
-    if paths.len() == 1 { extra.push((MENU_RENAME, t!("Переименовать", "Rename", ja: "名前の変更", pt: "Renomear", zh: "重命名", es: "Cambiar nombre", de: "Umbenennen", fr: "Renommer", tr: "Yeniden adlandır", tw: "重新命名", ko: "이름 바꾸기", uk: "Перейменувати"))); }
-    // the shell's "Set as desktop background" needs Explorer's own verb handler (#571)
-    if let [p] = paths { if is_wallpaper_image(p) { extra.push((MENU_WALLPAPER, t!("Сделать фоновым изображением рабочего стола", "Set as desktop background", ja: "デスクトップの背景に設定", pt: "Definir como plano de fundo da área de trabalho", zh: "设置为桌面背景", es: "Establecer como fondo de escritorio", de: "Als Desktophintergrund festlegen", fr: "Choisir comme arrière-plan du Bureau", tr: "Masaüstü arka planı olarak ayarla", tw: "設定為桌面背景", uk: "Зробити фоновим зображенням робочого стола"))); } }
-    let pin = match paths { [path] => ui::pin_action(path), _ => None };
-    if let Some(action) = pin { extra.push((MENU_PIN, action.label())); }
-    if can_calc_folder_sizes(dir) && ST.with_borrow(|st| !folder_names_for(dir, &st.rows, paths).is_empty()) {
-        extra.push((MENU_CALC_SIZE, calc_size_label()));
-    }
+    let extra = extras(dir, paths);
     let extra = if jobs::busy() || paths.iter().any(sh::is_portable) { &[][..] } else { &extra[..] };
     // where the click was: the long menu opens at the same spot as the short one
     let at = at.or_else(|| unsafe {
@@ -160,9 +162,8 @@ pub(super) fn item_menu(h: HWND, dir: &Path, paths: &[PathBuf], at: Option<POINT
         GetCursorPos(&mut pt);
         Some(pt)
     });
-    // Windows' menu waits for every extension before it shows. It comes first only when there is nothing of ours to offer
-    // (a phone, a running job) or with Shift, which asks for its extended verbs.
-    let picked = if extra.is_empty() || unsafe { GetKeyState(0x10) } < 0 {
+    // Query extensions only on More. Busy and portable selections still need the provider menu.
+    let picked = if extra.is_empty() {
         sh::show(h, paths, extra, at, true)
     } else {
         let (id, share_entries) = quick_menu(h, paths, extra, at);
@@ -176,6 +177,12 @@ pub(super) fn item_menu(h: HWND, dir: &Path, paths: &[PathBuf], at: Option<POINT
             id => Ok(sh::MenuChoice::Custom(id)),
         }
     };
+    dispatch(h, dir, paths, picked);
+}
+
+fn dispatch(h: HWND, dir: &Path, paths: &[PathBuf], picked: windows::core::Result<sh::MenuChoice>) {
+    let here = match paths { [p] if p.is_dir() => p.as_path(), _ => dir };
+    let pin = match paths { [path] => ui::pin_action(path), _ => None };
     match picked {
         Ok(sh::MenuChoice::Custom(MENU_OPEN)) => for p in paths { unsafe { activate(h, p.clone(), p.is_dir()) } },
         Ok(sh::MenuChoice::Custom(MENU_OPEN_TAB)) => if let [p] = paths { tab_open(p.clone()); },
@@ -228,3 +235,34 @@ pub(super) fn item_menu(h: HWND, dir: &Path, paths: &[PathBuf], at: Option<POINT
     }
 }
 
+
+fn extras(dir: &Path, paths: &[PathBuf]) -> Vec<(u32, &'static str)> {
+    let mut extra = vec![
+        (MENU_CMD, cmd_label()),
+        (MENU_ZIP, t!("Сжать в ZIP", "Compress to ZIP", ja: "ZIP に圧縮", pt: "Compactar em ZIP", zh: "压缩为 ZIP", es: "Comprimir en ZIP", de: "In ZIP-Datei komprimieren", fr: "Compresser en ZIP", tr: "ZIP olarak sıkıştır", tw: "壓縮為 ZIP", uk: "Стиснути в ZIP")),
+    ];
+    if !desk() && matches!(paths, [p] if p.is_dir()) { extra.insert(0, (MENU_OPEN_TAB, open_tab_label())); }
+    if !paths.is_empty() && code().is_some() && (paths.len() == 1 || paths.iter().all(|p| p.is_file())) {
+        extra.insert(1, (MENU_CODE, code_label()));
+    }
+    let here = match paths { [p] if p.is_dir() => p.as_path(), _ => dir };
+    if console_dir(here) {
+        if wt().is_some() { extra.insert(1, (MENU_TERM, term_label())); }
+        extra.splice(1..1, [(MENU_CMD_ADMIN, cmd_admin_label()), (MENU_PS_ADMIN, ps_admin_label())]);
+    } else {
+        extra.retain(|(id, _)| *id != MENU_CMD);
+    }
+    if paths.iter().all(|p| p.is_file() && jobs::is_archive(p)) {
+        extra.insert(0, (MENU_EXTRACT, t!("Извлечь сюда", "Extract here", ja: "ここに展開", pt: "Extrair aqui", zh: "解压到此处", es: "Extraer aquí", de: "Hier entpacken", fr: "Extraire ici", tr: "Buraya çıkar", tw: "解壓縮至此處", uk: "Розпакувати сюди")));
+    }
+    // the shell menu has no Rename here (it needs the shell's own folder view to answer it): the same edit box as F2
+    if paths.len() == 1 { extra.push((MENU_RENAME, t!("Переименовать", "Rename", ja: "名前の変更", pt: "Renomear", zh: "重命名", es: "Cambiar nombre", de: "Umbenennen", fr: "Renommer", tr: "Yeniden adlandır", tw: "重新命名", ko: "이름 바꾸기", uk: "Перейменувати"))); }
+    // the shell's "Set as desktop background" needs Explorer's own verb handler (#571)
+    if let [p] = paths { if is_wallpaper_image(p) { extra.push((MENU_WALLPAPER, t!("Сделать фоновым изображением рабочего стола", "Set as desktop background", ja: "デスクトップの背景に設定", pt: "Definir como plano de fundo da área de trabalho", zh: "设置为桌面背景", es: "Establecer como fondo de escritorio", de: "Als Desktophintergrund festlegen", fr: "Choisir comme arrière-plan du Bureau", tr: "Masaüstü arka planı olarak ayarla", tw: "設定為桌面背景", uk: "Зробити фоновим зображенням робочого стола"))); } }
+    let pin = match paths { [path] => ui::pin_action(path), _ => None };
+    if let Some(action) = pin { extra.push((MENU_PIN, action.label())); }
+    if can_calc_folder_sizes(dir) && ST.with_borrow(|st| !folder_names_for(dir, &st.rows, paths).is_empty()) {
+        extra.push((MENU_CALC_SIZE, calc_size_label()));
+    }
+    extra
+}

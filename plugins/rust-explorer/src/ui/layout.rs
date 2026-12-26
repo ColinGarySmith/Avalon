@@ -5,7 +5,7 @@ use windows_sys::Win32::{UI::Input::KeyboardAndMouse::{GetFocus}};
 
 // ---------- layout and hit testing ----------
 
-pub(crate) struct Layout { pub(crate) tabs: Vec<RECT>, pub(crate) close: Vec<RECT>, pub(crate) plus: RECT, pub(crate) back: RECT, pub(crate) fwd: RECT, pub(crate) up: RECT, pub(crate) reload: RECT, pub(crate) new: RECT, pub(crate) pill: RECT, pub(crate) search: RECT, pub(crate) view: RECT, pub(crate) side: RECT, pub(crate) more: RECT, pub(crate) cmds: Vec<RECT> }
+pub(crate) struct Layout { pub(crate) tabs: Vec<RECT>, pub(crate) close: Vec<RECT>, pub(crate) plus: RECT, pub(crate) back: RECT, pub(crate) fwd: RECT, pub(crate) up: RECT, pub(crate) reload: RECT, pub(crate) new: RECT, pub(crate) pill: RECT, pub(crate) search: RECT, pub(crate) view: RECT, pub(crate) dual: RECT, pub(crate) side: RECT, pub(crate) more: RECT, pub(crate) command_ids: toolbar::Toolbar, pub(crate) bin: Vec<RECT>, pub(crate) cmds: Vec<RECT> }
 
 pub(crate) fn rc(l: i32, t: i32, r: i32, b: i32) -> RECT { RECT { left: l, top: t, right: r, bottom: b } }
 
@@ -32,30 +32,51 @@ pub(crate) fn new_button_w() -> i32 {
 }
 
 pub(crate) fn layout(cw: i32, n: usize) -> Layout {
-    let (ty0, ty1) = (sc(8), sc(36));
-    let tw = ((cw - sc(12) * 2 - sc(36)) / n.max(1) as i32 - sc(4)).clamp(sc(90), sc(220));
+    layout_with_toolbar(cw, n, preferences::toolbar())
+}
+
+pub(super) fn layout_with_toolbar(cw: i32, n: usize, command_ids: toolbar::Toolbar) -> Layout {
+    let (ty0, ty1) = if look::COMPACT { (sc(3), sc(25)) } else { (sc(8), sc(36)) };
+    let reserve = if crate::progress::active() { sc(130) } else { 0 };
+    let min_tab = if reserve > 0 { sc(48) } else { sc(90) };
+    let tw = ((cw - reserve - sc(12) * 2 - sc(36)) / n.max(1) as i32 - sc(4)).clamp(min_tab, sc(220));
     let tabs: Vec<RECT> = (0..n as i32).map(|i| { let l = sc(12) + i * (tw + sc(4)); rc(l, ty0, l + tw, ty1) }).collect();
     let close = tabs.iter().map(|t| rc(t.right - sc(26), (t.top + t.bottom) / 2 - sc(10), t.right - sc(6), (t.top + t.bottom) / 2 + sc(10))).collect();
     let px = tabs.last().map_or(sc(12), |t| t.right + sc(4));
     let plus = rc(px, ty0 + sc(2), px + sc(26), ty1 - sc(2));
-    let (by0, by1, bs) = (sc(44), sc(80), sc(36));
-    let btn = |i: i32| rc(sc(12) + i * (bs + sc(4)), by0, sc(12) + i * (bs + sc(4)) + bs, by1);
-    // the right-hand buttons: the details pane toggle sits between View and the folder menu, so the address pill
-    // (which ends where Search begins) gets shorter by its width
-    let more = rc(cw - sc(12) - bs, by0, cw - sc(12), by1);
-    let side = rc(more.left - sc(4) - bs, by0, more.left - sc(4), by1);
-    let view = rc(side.left - sc(4) - bs, by0, side.left - sc(4), by1);
-    let search = rc(view.left - sc(4) - bs, by0, view.left - sc(4), by1);
+    let (by0, by1, bs) = if look::COMPACT { (sc(29), sc(56), sc(27)) } else { (sc(44), sc(80), sc(36)) };
+    // At the splitter minimum, preserve an editable address without dropping navigation.
+    let (pad, gap, bs) = if cw < sc(445) { (sc(6), 0, sc(22)) } else { (sc(12), sc(4), bs) };
+    let btn = |i: i32| rc(pad + i * (bs + gap), by0, pad + i * (bs + gap) + bs, by1);
+    let more = rc(cw - pad - bs, by0, cw - pad, by1);
+    let before = |r: RECT| rc(r.left - gap - bs, by0, r.left - gap, by1);
+    let side = before(more);
+    let dual = before(side);
+    let view = before(dual);
+    let search = before(view);
     let reload = btn(3);
     let (can_new, drives) = ST.with(|s| s.try_borrow().map_or((false, false), |s| (can_create(&s.dir), this_pc(&s.dir))));
-    let new = if can_new { let l = reload.right + sc(6); rc(l, by0, l + new_button_w(), by1) } else { rc(0, 0, 0, 0) };
-    let start = if can_new { new.right } else { reload.right } + sc(8);
+    let recycle = crate::recycle::visible();
+    let show_new = can_new && !recycle && search.left - reload.right >= new_button_w() + sc(138);
+    let new = if show_new { let l = reload.right + sc(6); rc(l, by0, l + new_button_w(), by1) } else { rc(0, 0, 0, 0) };
+    let start = if show_new { new.right } else { reload.right } + sc(8);
     // command buttons only while the address pill keeps a usable width
-    let cmds: Vec<RECT> = if cw >= sc(900) && !drives {
-        (0..if cw >= sc(980) { CMD_GLYPHS.len() as i32 } else { 5 }).map(|i| { let l = start + i * (bs + sc(4)); rc(l, by0, l + bs, by1) }).collect()
+    let cmds: Vec<RECT> = if cw >= sc(900) && !drives && !recycle {
+        (0..(command_ids.visible().len() as i32).min(if cw >= sc(980) { 7 } else { 5 })).map(|i| { let l = start + i * (bs + sc(4)); rc(l, by0, l + bs, by1) }).collect()
     } else { vec![] };
-    let pill = rc(cmds.last().map_or(start, |r| r.right + sc(8)), by0, search.left - sc(8), by1);
-    Layout { tabs, close, plus, back: btn(0), fwd: btn(1), up: btn(2), reload, new, pill, search, view, side, more, cmds }
+    // Reserve search space. More carries all commands on narrow panes.
+    let mut bin = Vec::new();
+    let mut left = cmds.last().map_or(start, |r| r.right + sc(8));
+    if recycle {
+        for width in [72, 132, 74, 114] {
+            let right = left + sc(width);
+            if right + sc(170) > search.left { break; }
+            bin.push(rc(left, by0, right, by1));
+            left = right + sc(4);
+        }
+    }
+    let pill = rc(left, by0, search.left - sc(8), by1);
+    Layout { tabs, close, plus, back: btn(0), fwd: btn(1), up: btn(2), reload, new, pill, search, view, dual, side, more, command_ids, bin, cmds }
 }
 
 pub(crate) fn inside(r: &RECT, x: i32, y: i32) -> bool { x >= r.left && x < r.right && y >= r.top && y < r.bottom }
@@ -135,15 +156,25 @@ pub unsafe fn clear_remote_tab_drag(_h: HWND) {
     }
 }
 
+pub(crate) const BIN_ACTION: i32 = 40;
+
+pub(crate) fn disabled(key: i32) -> bool {
+    if (BIN_ACTION..BIN_ACTION + 4).contains(&key) { return !crate::recycle::bar_enabled((key - BIN_ACTION) as usize); }
+    crate::recycle::visible() && (matches!(key, NEW | SIDE | SCOPE) || (CMD..CMD_END).contains(&key))
+}
+
 pub(crate) fn hit(l: &Layout, x: i32, y: i32) -> i32 {
-    for (i, c) in l.close.iter().enumerate() { if inside(c, x, y) && l.tabs.len() > 1 { return CLOSE + i as i32; } }
+    for (i, c) in l.close.iter().enumerate() { if inside(c, x, y) && (l.tabs.len() > 1 || crate::panes::embedded()) { return CLOSE + i as i32; } }
     for (i, t) in l.tabs.iter().enumerate() { if inside(t, x, y) { return TAB + i as i32; } }
-    for (k, r) in [(BACK, &l.back), (FWD, &l.fwd), (UP, &l.up), (RELOAD, &l.reload), (NEW, &l.new), (SEARCH, &l.search), (VIEW, &l.view), (SIDE, &l.side), (MORE, &l.more), (PLUS, &l.plus)] {
+    for (k, r) in [(BACK, &l.back), (FWD, &l.fwd), (UP, &l.up), (RELOAD, &l.reload), (NEW, &l.new), (SEARCH, &l.search), (VIEW, &l.view), (DUAL, &l.dual), (SIDE, &l.side), (MORE, &l.more), (PLUS, &l.plus)] {
         if inside(r, x, y) { return k; }
     }
-    for (i, r) in l.cmds.iter().enumerate() { if inside(r, x, y) { return CMD + i as i32; } }
+    if let Some(i) = l.bin.iter().position(|r| inside(r, x, y)) { return BIN_ACTION + i as i32; }
+    for (&id, r) in l.command_ids.visible().iter().zip(&l.cmds) {
+        if inside(r, x, y) { return CMD + id as i32; }
+    }
     let sr = SCOPE_RECT.get();
-    if (asking() || searching()) && sr.right > sr.left && inside(&sr, x, y) { return SCOPE; }
+    if (asking() || searching()) && !disabled(SCOPE) && sr.right > sr.left && inside(&sr, x, y) { return SCOPE; }
     NONE
 }
 
@@ -182,13 +213,16 @@ pub fn place_edit(chrome: HWND) {
         let mut r: RECT = std::mem::zeroed();
         GetClientRect(chrome, &mut r);
         let p = layout(r.right, 1).pill;
-        let eh = sc(20);
-        let right_pad = if asking() || searching() {
-            scope_chip_metrics(chrome, &dir).map_or(sc(16), |(_, w)| w + sc(16))
-        } else {
-            sc(16)
-        };
-        MoveWindow(edit, p.left + sc(40), (p.top + p.bottom - eh) / 2, (p.right - p.left - sc(40) - right_pad).max(0), eh, 1);
+        let mut metrics: TEXTMETRICW = std::mem::zeroed();
+        let dc = GetDC(edit);
+        let old = SelectObject(dc, SendMessageW(edit, WM_GETFONT, 0, 0) as HFONT);
+        GetTextMetricsW(dc, &mut metrics);
+        SelectObject(dc, old);
+        ReleaseDC(edit, dc);
+        let eh = if look::COMPACT && metrics.tmHeight > 0 { metrics.tmHeight } else { sc(20) };
+        let right_pad = scope_chip_metrics(chrome, &dir, p.right - p.left).map_or(sc(16), |(_, w)| w + sc(16));
+        let inset = if look::COMPACT { sc(48) } else { sc(40) };
+        MoveWindow(edit, p.left + inset, (p.top + p.bottom - eh) / 2, (p.right - p.left - inset - right_pad).max(0), eh, 1);
         if GetFocus() != edit { ShowWindow(edit, SW_HIDE); } // the path parts are painted instead until the pill is clicked
     }
 }

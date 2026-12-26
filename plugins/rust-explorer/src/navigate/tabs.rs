@@ -1,94 +1,33 @@
 use crate::*;
-use super::{cur_dir, put, tab_text};
+use super::{cur_dir, tab_text};
 #[cfg(test)]
-use super::{col, w};
+use super::{col, put, w};
 
-fn active_list() -> Option<HWND> {
-    if desk() || ui::searching() { return None; }
-    let list = ST.with_borrow(|st| st.list);
-    (!list.is_null()).then_some(list)
-}
-
-fn tab_scroll() -> Option<TabScroll> {
-    let list = active_list()?;
-    match put(list, LVM_GETVIEW, 0, 0) as u32 {
-        LV_VIEW_DETAILS => Some(TabScroll::DetailsTop(put(list, LVM_GETTOPINDEX, 0, 0) as i32)),
-        LV_VIEW_ICON => {
-            let mut origin = POINT { x: 0, y: 0 };
-            (put(list, LVM_GETORIGIN, 0, &mut origin as *mut _ as isize) != 0).then_some(TabScroll::IconY(origin.y))
-        }
-        _ => None,
-    }
-}
-
-fn save_tab_view() -> Option<TabScroll> {
-    let scroll = tab_scroll();
-    // A phone's display names are not stable item identities; search results can span folders.
-    let paths = (!desk() && !ui::searching() && cur_dir().is_absolute() && !in_zip()).then(|| selected().2);
-    ST.with_borrow_mut(|st| if let Some(tab) = st.tabs.get_mut(st.active) {
-        tab.selected = paths;
-        if scroll.is_some() { tab.scroll = scroll; }
-    });
-    scroll
-}
-
-fn restore_details_top(list: HWND, target: i32) {
-    let count = put(list, LVM_GETITEMCOUNT, 0, 0) as i32;
-    if count <= 0 { return; }
-    let current = put(list, LVM_GETTOPINDEX, 0, 0) as i32;
-    let target = target.clamp(0, count - 1);
-    if current == target { return; }
-    // Make row zero visible first so Ensuring the last row of the target page
-    // moves by the same amount in either direction.
-    let per_page = (put(list, LVM_GETCOUNTPERPAGE, 0, 0) as i32).max(1);
-    put(list, LVM_ENSUREVISIBLE, 0, 0);
-    let last = target.saturating_add(per_page - 1).min(count - 1);
-    put(list, LVM_ENSUREVISIBLE, last as usize, 0);
-}
-
-fn restore_icon_y(list: HWND, target_y: i32) {
-    let mut now = POINT { x: 0, y: 0 };
-    if put(list, LVM_GETORIGIN, 0, &mut now as *mut _ as isize) == 0 { return; }
-    // Under ComCtl32 v6 (rust-explorer's manifest), LVM_GETORIGIN grows positively as the view scrolls down.
-    let dy = target_y.saturating_sub(now.y);
-    if dy != 0 { put(list, LVM_SCROLL, 0, dy as isize); }
-}
-
-fn restore_tab_scroll(list: HWND, scroll: TabScroll) {
-    let view = put(list, LVM_GETVIEW, 0, 0) as u32;
-    match (view, scroll) {
-        (LV_VIEW_DETAILS, TabScroll::DetailsTop(top)) => restore_details_top(list, top),
-        (LV_VIEW_ICON, TabScroll::IconY(y)) => restore_icon_y(list, y),
-        _ => {}
-    }
-}
-
-fn restore_tab_view(i: usize) {
-    let (scroll, paths) = ST.with_borrow_mut(|st| {
-        let tab = &mut st.tabs[i];
-        (tab.scroll, tab.selected.take())
-    });
-    if let Some(paths) = paths { unsafe { apply_selection(&paths, true); } }
-    if let (Some(list), Some(scroll)) = (active_list(), scroll) {
-        restore_tab_scroll(list, scroll);
-    }
-}
+pub(crate) use super::place::{save_tab_view, restore_rows, resume, refresh_view};
+use super::place::leave_tab;
+#[cfg(test)]
+use super::place::{restore_tab_view, restore_details_top, restore_icon_y};
 
 fn load_tab(h: HWND, i: usize) -> bool {
     wm::NETWORK_NAV.bump();
     let dir = ST.with_borrow(|st| st.tabs[i].dir.clone());
     load(h, dir.clone());
     if cur_dir() != dir { return false; }
-    restore_tab_view(i);
+    resume(h, i);
     true
 }
 
 /// Opens a new tab on the current folder.
 pub(crate) fn tab_new() {
     wm::NETWORK_NAV.bump();
-    let scroll = save_tab_view();
+    let host = unsafe { GetParent(ST.with_borrow(|st| st.tab)) };
+    leave_tab(host);
     let tab = ST.with_borrow_mut(|st| {
-        st.tabs.push(Tab { dir: st.dir.clone(), scroll, selected: None });
+        let mut tab = Tab::new(st.dir.clone());
+        if let Some(t) = st.tabs.get(st.active) {
+            if let Some(place) = t.places.get(&t.trail.pos) { tab.places.insert(0, place.clone()); }
+        }
+        st.tabs.push(tab);
         st.active = st.tabs.len() - 1;
         st.tab
     });
@@ -135,7 +74,7 @@ pub(crate) fn parse_tab_move(s: &str) -> Option<(usize, PathBuf)> {
 
 /// Inserts `dir` as a tab at `at` and, when `activate` is set, opens it in that tab.
 pub(crate) fn tab_insert(h: HWND, at: usize, dir: PathBuf, activate: bool) {
-    if activate { save_tab_view(); }
+    if activate { leave_tab(h); }
     let (tab, at) = ST.with_borrow_mut(|st| {
         let at = at.min(st.tabs.len());
         let before = st.active;
@@ -204,12 +143,15 @@ pub(crate) fn tab_detach(h: HWND, i: usize) {
 }
 
 pub(crate) fn tab_select(h: HWND, i: usize) {
+    unsafe { crate::progress::dismiss_tab(); }
     let before = ST.with_borrow(|st| st.active);
     if before == i { return; }
-    save_tab_view();
+    if i >= ST.with_borrow(|st| st.tabs.len()) { return; }
+    leave_tab(h);
     ST.with_borrow_mut(|st| st.active = i);
     if !load_tab(h, i) {
         ST.with_borrow_mut(|st| st.active = before);
+        ST.with_borrow_mut(|st| st.tabs[before].results = None);
     }
 }
 

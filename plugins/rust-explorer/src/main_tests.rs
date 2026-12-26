@@ -164,6 +164,51 @@ mod tests {
     }
 
     #[test]
+    fn archive_folder_round_trip_preserves_unicode_and_skips_siblings() {
+        let root = std::env::temp_dir().join(format!("avalon-archive-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let fixture = root.join("source");
+        let nested = fixture.join("資料").join("inner");
+        fs::create_dir_all(nested.join("empty")).unwrap();
+        let name = "café-東.txt";
+        let data = "café-東.txt\r\n\0Avalon".as_bytes();
+        fs::write(nested.join(name), data).unwrap();
+        fs::write(nested.join("other.txt"), "skip").unwrap();
+        let seven = root.join("folder.7Z");
+        sevenz_rust2::compress_to_path(&fixture, &seven).unwrap();
+        let zip = root.join("folder.ZIP");
+        let mut writer = zipx::Writer::new(fs::File::create(&zip).unwrap());
+        for file in [name, "other.txt"] {
+            let entry = zipx::prepare(format!("資料/inner/{file}"), &nested.join(file)).unwrap();
+            writer.add_prepared(entry).unwrap();
+        }
+        writer.finish().unwrap();
+        for archive in [&zip, &seven] {
+            let top = zipx::list_dir(archive, "").unwrap();
+            let prefix = if top.iter().any(|e| e.name == "source") { "source/資料" } else { "資料" };
+            assert!(zipx::list_dir(archive, prefix).unwrap().iter().any(|e| e.dir && e.name == "inner"));
+            let dir = archive.join(prefix).join("inner");
+            let rows = rows_of(&dir).unwrap();
+            assert!(rows.iter().any(|e| e.name == name && !e.dir && e.size == data.len() as u64));
+            let real = real_paths(&[dir.join(name)]).unwrap();
+            assert_eq!(real[0].file_name().unwrap(), name);
+            assert_eq!(fs::read(&real[0]).unwrap(), data);
+            assert!(!real[0].with_file_name("other.txt").exists());
+            let out = root.join(archive.extension().unwrap());
+            zipx::extract_some(archive, &[format!("{prefix}/inner")], &out).unwrap();
+            assert_eq!(fs::read(out.join("inner").join(name)).unwrap(), data);
+            if archive == &seven { assert!(out.join("inner/empty").is_dir()); }
+            let stopped = out.join("cancel");
+            assert!(zipx::extract_some_with(archive, &[format!("{prefix}/inner/{name}")], &stopped, |_| {}, |_| false).is_err());
+            let same = root.join(format!("ordinary-folder.{}", archive.extension().unwrap().to_string_lossy()));
+            fs::create_dir(&same).unwrap();
+            assert!(zipx::split_zip(&same).is_none());
+            assert!(zipx::split_zip(&dir.join(name)).is_some());
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn a_zip_opens_like_a_folder_and_gives_real_files() {
         let d = std::env::temp_dir().join(format!("rx-zipview-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);

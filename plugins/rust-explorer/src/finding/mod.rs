@@ -3,6 +3,8 @@
 
 mod local;
 mod net;
+mod mapping;
+pub(super) use mapping::map_drive_dialog;
 mod scope;
 mod sizes;
 
@@ -12,7 +14,7 @@ use local::{local_search_note, walk_local_search};
 use local::{Listed, scan_dir, wide_path};
 #[cfg(test)]
 pub(super) use local::{flip_layout, local_search};
-pub(super) use net::{clear_shares, map_drive_dialog, net_connect, net_list_shares, shares_of_cached, unc_root_server, unc_server, unc_share};
+pub(super) use net::{clear_shares, net_connect, net_list_shares, shares_of_cached, unc_root_server, unc_server, unc_share};
 pub(crate) use scope::{SearchScope, drive_of, effective_scope, is_drive_root, next_scope, scope_chip_label, search_hint};
 use scope::query_pipes;
 pub(super) use sizes::{AUTO_SIZE_MAX_DIRS, can_calc_folder_sizes, cancel_dir_sizes, dir_size_era, fill_known_sizes, folder_sizes, remember_size, should_auto_calc_folder_sizes};
@@ -33,7 +35,26 @@ pub(crate) fn search_live() -> bool {
     SEARCH_LIVE.load(Relaxed)
 }
 
+thread_local! {
+    static PENDING_VIEW: RefCell<Option<Place>> = const { RefCell::new(None) };
+}
+
+pub(crate) fn defer_restore(place: Place) { PENDING_VIEW.set(Some(place)); }
+
+pub(crate) fn resume_search(h: HWND, q: &str, cached: Option<(Vec<Row>, String)>) {
+    let edit = ST.with_borrow(|st| st.edit);
+    unsafe { SetWindowTextW(edit, w(q).as_ptr()); }
+    if let Some((mut rows, title)) = cached {
+        for row in &mut rows { row.thumb = -2; }
+        prepare_search_list(h, q, rows, &title, false);
+    } else {
+        search(h, q);
+    }
+    ui::place_edit(ST.with_borrow(|st| st.tab));
+}
+
 pub(crate) fn clear_search_live() {
+    PENDING_VIEW.take();
     SEARCH_LIVE.store(false, Relaxed);
 }
 
@@ -79,6 +100,7 @@ fn search_title(q: &str, n: usize, where_: &str, more: &str, live: bool) -> Stri
 }
 
 fn prepare_search_list(h: HWND, q: &str, rows: Vec<Row>, title: &str, live: bool) {
+    PENDING_VIEW.take();
     SEARCH_LIVE.store(live, Relaxed);
     ui::set_search(Some(q.to_string()));
     unsafe {
@@ -147,6 +169,7 @@ pub(super) fn on_search_step(h: HWND, step: SearchStep) {
     put(list, LVM_SETITEMCOUNT, n, LVSICF_NOSCROLL);
     if step.done {
         SEARCH_LIVE.store(false, Relaxed);
+        if let Some(place) = PENDING_VIEW.take() { navigate::tabs::restore_rows(place); }
         let more = local_search_note(&step.q, step.cut, step.flipped);
         let title = search_title(&step.q, n, &step.where_, &more, false);
         unsafe {

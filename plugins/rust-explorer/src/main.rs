@@ -60,6 +60,7 @@ mod drop_effect;
 mod startup;
 mod navigate;
 mod rowicons; // the icons of the file list, read in the background
+mod properties;
 mod details; // the details pane on the right of the list (icon, name, type / size / location / date, Properties)
 mod finding;
 mod edits;
@@ -82,7 +83,6 @@ use rowicons::*;
 use finding::*;
 use edits::*;
 
-
 mod state;
 use state::*;
 use state::CLR_NONE; // explicit: the UI globals also export a CLR_NONE
@@ -91,6 +91,7 @@ mod wall;
 mod wndproc;
 use wndproc::proc;
 mod main_helpers;
+mod panes;
 use main_helpers::*;
 #[cfg(test)]
 mod main_tests;
@@ -101,7 +102,6 @@ mod sh;
 /// The desktop's own logic: icons stay where the user puts them (positions saved per name), dropping one onto a folder
 /// icon moves it into the folder, and a host window for Wallpaper Engine (it draws behind the icons).
 mod desk;
-
 
 fn main() {
     if env::args().nth(1).as_deref() == Some("--settings") {
@@ -138,6 +138,7 @@ fn main() {
     };
     let new_window = env::args().skip(1).any(|arg| arg == "--new-window");
     if !bin && !new_window && !desktop && single_marker().exists() && give_to_open_window() { return; }
+    if !desktop && !bin { menus::quicknav::init(); }
     sh::init();
     if !bin { pins::import_explorer_once(&pins::known_folders()); }
     unsafe {
@@ -146,7 +147,7 @@ fn main() {
         ui::gdiplus_start();
         ui::dark_mode();
         InitCommonControlsEx(&INITCOMMONCONTROLSEX { dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32, dwICC: ICC_LISTVIEW_CLASSES });
-        if bin { sh::init(); return recycle::run(); } // OLE: for dragging out
+        if bin && !ui::look::COMPACT { return recycle::run(); }
         let inst = GetModuleHandleW(ptr::null());
         let cls = w("RustExplorer");
         if desktop {
@@ -174,33 +175,33 @@ fn main() {
             SetWindowPos(d, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
             ptr::null_mut()
         } else {
-            // where it was last closed, maximized again if it was (#71); a first start gets the default size
-            let p = winrust_common::place::centered(ui::sc(1000), ui::sc(660));
-            let win = CreateWindowExW(0, cls.as_ptr(), ptr::null(), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, p.x, p.y, p.w, p.h, 0 as _, 0 as _, inst, ptr::null());
-            winrust_common::icons::apply(win, 1);
-            match saved_place() {
-                // the same API that saved it: rcNormalPosition is in work-area coordinates, which CreateWindow does not use
-                Some((max, r)) => {
-                    let mut wp: WINDOWPLACEMENT = std::mem::zeroed();
-                    wp.length = size_of::<WINDOWPLACEMENT>() as u32;
-                    wp.showCmd = if max { SW_SHOWMAXIMIZED } else { SW_SHOWNORMAL } as u32;
-                    wp.rcNormalPosition = r;
-                    SetWindowPlacement(win, &wp);
+            let win = panes::create_browser(inst, cls.as_ptr());
+            if win.is_null() { return; }
+            if !panes::embedded() {
+                winrust_common::icons::apply(win, 1);
+                match saved_place() {
+                    // the same API that saved it: rcNormalPosition is in work-area coordinates, which CreateWindow does not use
+                    Some((max, r)) => {
+                        let mut wp: WINDOWPLACEMENT = std::mem::zeroed();
+                        wp.length = size_of::<WINDOWPLACEMENT>() as u32;
+                        wp.showCmd = if max { SW_SHOWMAXIMIZED } else { SW_SHOWNORMAL } as u32;
+                        wp.rcNormalPosition = r;
+                        SetWindowPlacement(win, &wp);
+                    }
+                    None => { ShowWindow(win, SW_SHOWNORMAL); }
                 }
-                None => { ShowWindow(win, SW_SHOWNORMAL); }
+                if bin { recycle::first_frame(win); }
+                // a folder opened from another app came up behind the window in front: Windows refused it the foreground (#272)
+                if IsIconic(win) == 0 && GetForegroundWindow() != win { winrust_common::fg::force(win); }
             }
-            // a folder opened from another app came up behind the window in front: Windows refused it the foreground (#272)
-            if IsIconic(win) == 0 && GetForegroundWindow() != win { winrust_common::fg::force(win); }
             win
         };
         let mut msg = std::mem::zeroed();
         while winrust_common::msg::next(&mut msg) {
             let list = ST.with_borrow(|st| st.list);
-            // Before translating or dispatching to the focused child: the list, address/search
-            // edit and navigation all share the close-tab shortcut, but owned dialogs have their own root
-            // and bare/Shift-only bindings must not steal typing in text boxes.
+            if properties::route(&msg) || copy_conflicts::panel::route(&msg) || (!browser.is_null() && panes::shortcut(browser, &msg)) { continue; }
             if (msg.message == WM_KEYDOWN || msg.message == WM_SYSKEYDOWN)
-                && !browser.is_null() && GetAncestor(msg.hwnd, GA_ROOT) == browser && IsWindowEnabled(browser) != 0
+                && !browser.is_null() && panes::root(msg.hwnd) == browser && IsWindowEnabled(browser) != 0
             {
                 let mods = winrust_common::shortcuts::current_mods();
                 if handlers::allow_close_tab_globally(msg.hwnd == list, mods)
@@ -210,9 +211,9 @@ fn main() {
                     continue;
                 }
             }
-            // F11 (configurable): the whole screen and back, as in Explorer (#779)
+            if recycle::route_input(&msg) { continue; } // bin keys stay in the virtual list, F11 goes to the frame
             if (msg.message == WM_KEYDOWN || msg.message == WM_SYSKEYDOWN)
-                && !browser.is_null() && GetAncestor(msg.hwnd, GA_ROOT) == browser
+                && !browser.is_null() && panes::root(msg.hwnd) == browser
             {
                 let mods = winrust_common::shortcuts::current_mods();
                 let vk = msg.wParam as u32;
@@ -228,18 +229,17 @@ fn main() {
             // ` opens Terminal in the folder shown; WM_CHAR already accounts for Shift and the layout, edit boxes are left alone
             if msg.message == WM_CHAR && msg.wParam == b'`' as usize && !msg.hwnd.is_null() {
                 let list = ST.with_borrow(|st| st.list);
-                let root = GetAncestor(list, GA_ROOT);
+                let root = panes::root(list);
                 let dir = cur_dir();
                 if (msg.hwnd == list || desk() && msg.hwnd == root) && dir.is_absolute() && !this_pc(&dir) && !sh::is_portable(&dir) {
                     if msg.lParam & (1 << 30) == 0 { open_term(root, &dir); } // once per press
                     continue;
                 }
             }
-            // Ctrl+wheel over the folder area (items, empty space and margins): bigger or smaller, as in Explorer
-            if msg.message == WM_MOUSEWHEEL && msg.wParam & 0x0008 != 0 { // 8 = MK_CONTROL
-                let list = ST.with_borrow(|st| st.list);
-                if msg.hwnd == list || ui::over_list_area(list, msg.lParam) {
-                    zoom(GetAncestor(msg.hwnd, GA_ROOT), (msg.wParam >> 16) as u16 as i16 as i32);
+            if msg.message == WM_MOUSEWHEEL {
+                if menus::quicknav::wheel(&msg) || route_wheel(&msg, list) { continue; }
+                if msg.wParam & 8 != 0 && (msg.hwnd == list || ui::over_list_area(list, msg.lParam)) {
+                    zoom(panes::root(msg.hwnd), (msg.wParam >> 16) as u16 as i16 as i32);
                     continue;
                 }
             }
@@ -248,7 +248,7 @@ fn main() {
                 let is_undo = winrust_common::shortcuts::get(winrust_common::shortcuts::Action::ExplorerUndo).matches(mods, msg.wParam as u32);
                 let is_redo = winrust_common::shortcuts::get(winrust_common::shortcuts::Action::ExplorerRedo).matches(mods, msg.wParam as u32);
                 if is_undo || is_redo {
-                    let root = GetAncestor(msg.hwnd, GA_ROOT);
+                    let root = panes::root(msg.hwnd);
                     let target = if !browser.is_null() { browser } else if desk() { FindWindowW(w("Progman").as_ptr(), w("rs-desktop").as_ptr()) } else { ptr::null_mut() };
                     if !target.is_null() && root == target && IsWindowEnabled(target) != 0 && !focus_is_text_input(target) {
                         if msg.lParam & (1 << 30) == 0 {
@@ -269,7 +269,7 @@ fn main() {
                     a.tool() == winrust_common::shortcuts::Tool::Explorer
                         && winrust_common::shortcuts::get(a).matches(winrust_common::shortcuts::MOD_SHIFT, 0x79)
                 });
-                let root = GetAncestor(msg.hwnd, GA_ROOT);
+                let root = panes::root(msg.hwnd);
                 if mods == winrust_common::shortcuts::MOD_SHIFT && shift_f10_free && (msg.hwnd == list || msg.hwnd == root) {
                     keyboard_menu(root, list);
                     continue;
@@ -277,14 +277,14 @@ fn main() {
             }
             if (msg.message == WM_KEYDOWN || msg.message == WM_SYSKEYDOWN) && msg.hwnd == list {
                 let mods = winrust_common::shortcuts::current_mods();
-                if handlers::handle_list_key(GetAncestor(msg.hwnd, GA_ROOT), msg.wParam as u32, mods) {
+                if handlers::handle_list_key(panes::root(msg.hwnd), msg.wParam as u32, mods) {
                     continue;
                 }
                 if msg.message == WM_SYSKEYDOWN && !desk() && msg.wParam == 0x26 {
                     use winrust_common::shortcuts::{ALL, get, Action, Tool, MOD_ALT};
                     let alt_up_free = !ALL.iter().any(|&a| a.tool() == Tool::Explorer && get(a).matches(MOD_ALT, 0x26));
                     if !get(Action::ExplorerParent).is_none() && mods == MOD_ALT && alt_up_free {
-                        PostMessageW(GetAncestor(msg.hwnd, GA_ROOT), WM_NAV, 4, 0);
+                        PostMessageW(panes::root(msg.hwnd), WM_NAV, 4, 0);
                         continue;
                     }
                 }
@@ -307,7 +307,7 @@ fn main() {
                 } else {
                     0
                 };
-                if act != 0 { PostMessageW(GetAncestor(msg.hwnd, GA_ROOT), WM_NAV, act, 0); continue; }
+                if act != 0 { PostMessageW(panes::root(msg.hwnd), WM_NAV, act, 0); continue; }
             }
             TranslateMessage(&msg);
             DispatchMessageW(&msg);

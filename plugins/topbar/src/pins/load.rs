@@ -130,12 +130,16 @@ unsafe fn taskband_links() -> Vec<((String, String), PathBuf)> {
 /// Pinned apps (the .lnk files Windows keeps for the taskbar) with their icons and target exe.
 pub(crate) unsafe fn load_pins() {
     let Some(appdata) = std::env::var_os("APPDATA") else { return };
-    let replacement = i18n::replacement_file_manager();
-    file_manager::set_replacement(replacement.clone());
     PINS.with_borrow_mut(|pins| pins.drain(..).for_each(|p| { DestroyIcon(p.icon); }));
     let dir = PathBuf::from(appdata).join(r"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar");
     let mut files: Vec<_> = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk"))).collect();
     files.sort();
+    if shell_preview::active() {
+        PINS.set(load_pin_files(files, None, false));
+        return;
+    }
+    let replacement = i18n::replacement_file_manager();
+    file_manager::set_replacement(replacement.clone());
     // keep a copy of every pin shortcut, for taskband_links() to restore from (copies of pins removed in Windows are harmless: only a pin Windows still lists is restored)
     let bk = appdata_file(r"topbar-taskband\backup");
     let _ = std::fs::create_dir_all(&bk);

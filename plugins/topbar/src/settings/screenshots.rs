@@ -153,7 +153,7 @@ unsafe fn edit_shot_file() {
     i18n::launch::executable_args(&notepad, &[&file.to_string_lossy()]);
 }
 
-unsafe fn pick_folder(owner: HWND) -> Option<String> {
+pub(crate) unsafe fn pick_folder(owner: HWND) -> Option<String> {
     use windows::Win32::{System::Com::*, UI::Shell::*};
     let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
     let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;

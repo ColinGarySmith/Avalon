@@ -9,6 +9,7 @@ const MAX: usize = 64;
 
 #[derive(Clone)]
 pub(super) enum UndoAction {
+    Batch(crate::jobs::journal::History),
     Rename { from: PathBuf, to: PathBuf }, // undo: to -> from; redo: from -> to
     Recycle(Vec<recycle::Item>), // undo: put the $R files back; redo: delete the originals again
     Created { path: PathBuf, dir: bool }, // undo: remove; redo: create the same kind again
@@ -159,11 +160,24 @@ pub(super) fn record_rename(from: &Path, new: &str) {
 
 /// `paths` moved / copied into `dir` by the shell; remembers the destinations when the result is unambiguous
 /// (local paths, no name clash: the shell asks about those, so the new name is not known here).
+/// Only metadata from the owning pane. Never expose the private backup paths.
+pub(crate) fn previous_versions(path: &Path) -> Vec<(u64, u64)> {
+    let mut out = Vec::new();
+    STACK.with_borrow(|stack| {
+        for action in stack.items.iter().rev() {
+            if let UndoAction::Batch(history) = action {
+                if let Ok(batch) = history.try_lock() { batch.previous(path, &mut out); }
+            }
+        }
+    });
+    out
+}
+
 mod ops;
 mod run;
 mod steps;
 pub(super) use ops::{delete_in_background, delete_to_bin, move_to, shell_paste, wait_for_deletes};
-pub(super) use run::{redo_last, undo_last, warn_busy};
+pub(super) use run::{finish_replay, redo_last, undo_last, warn_busy};
 #[cfg(test)]
 use steps::remove_created;
 

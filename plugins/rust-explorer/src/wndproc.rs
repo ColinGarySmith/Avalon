@@ -7,10 +7,11 @@ pub(crate) unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
             if wp != h as usize { ui::nav_refresh_pins(); }
             return 0;
         }
+        if !desk() && let Some(result) = panes::message(h, m, wp, lp) { return result; }
+        if m == WM_LBUTTONDOWN && !desk() && ui::theme_click(h, lp) { return 0; }
         if !desk() && m == WM_ACTIVATE {
             if (wp & 0xffff) != WA_INACTIVE as usize { ui::nav_refresh_pins(); } else { ui::dismiss_tip(); }
         }
-        // Explorer can run without topbar. Desktop labels have a separate Windows font.
         let style_changed = m == winrust_common::style::msg()
             || (m == WM_SETTINGCHANGE && (wp == SPI_SETNONCLIENTMETRICS as usize || (desk() && wp == SPI_SETICONTITLELOGFONT as usize)));
         let windows_changed = (m == WM_THEMECHANGED || (m == WM_SETTINGCHANGE && wp == 0))
@@ -62,7 +63,6 @@ pub(crate) unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
                 }
                 0
             }
-            // the bar came, went or changed size (it sets the work area), or the screen changed: the icon list follows
             WM_SETTINGCHANGE | WM_DISPLAYCHANGE if desk() => {
                 desk::work_area_changed();
                 if m == WM_DISPLAYCHANGE {
@@ -183,7 +183,7 @@ pub(crate) unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
             WM_DRAWITEM | WM_MEASUREITEM => sh::menu_msg(m, wp, lp)
                 .unwrap_or_else(|| DefWindowProcW(h, m, wp, lp)),
             WM_NOTIFY => on_notify(h, lp),
-            WM_SETFOCUS => { SetFocus(ST.with_borrow(|st| st.list)); 0 }
+            WM_SETFOCUS => { if recycle::visible() { recycle::focus_list(); } else { SetFocus(ST.with_borrow(|st| st.list)); } 0 }
             WM_APP => { reload(h); 0 }
             WM_RETRY => { retry_rename(h); 0 }
             WM_RENAMED => { show_renamed(wm::RENAMED.take(wp)); 0 }
@@ -197,7 +197,7 @@ pub(crate) unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
                     Err(e) => {
                         let header = tf!("Не удалось открыть «{}»", "Couldn't open \u{201C}{}\u{201D}", ja: "「{}」を開けませんでした", pt: "Não foi possível abrir \u{201C}{}\u{201D}", zh: "无法打开「{}」", es: "No se pudo abrir «{}»", de: "„{}“ konnte nicht geöffnet werden", fr: "Impossible d’ouvrir « {} »", tr: "\u{201C}{}\u{201D} açılamadı", tw: "無法開啟「{}」", uk: "Не вдалося відкрити «{}»", p.to_string_lossy());
                         let message = format!("{header}\n\n{e}");
-                        if MessageBoxW(h, w(&message).as_ptr(), w("WinRust Explorer").as_ptr(), MB_RETRYCANCEL | MB_ICONWARNING | MB_DEFBUTTON2) == IDRETRY && wm::NETWORK_NAV.is_live(request) {
+                        if MessageBoxW(h, w(&message).as_ptr(), w("Avalon Explorer").as_ptr(), MB_RETRYCANCEL | MB_ICONWARNING | MB_DEFBUTTON2) == IDRETRY && wm::NETWORK_NAV.is_live(request) {
                             open_path(h, p);
                         }
                     }
@@ -207,12 +207,24 @@ pub(crate) unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
             wm::WM_SHELL_SELECT => { shell_select(h as isize, wm::SHELL_SELECT.take(wp)); 0 }
             WM_JOB => {
                 let done = wm::JOB.take(wp);
+                ui::copy_result(done.inline_error);
                 if done.invalidate_undo { record_unsupported(); }
-                else if let Some(undo) = done.undo { record(undo); }
-                reload(h);
+                else if let Some(undo) = done.undo {
+                    if let Some((redo, ok)) = done.replay { finish_replay(undo, redo, ok); }
+                    else { record(undo); }
+                }
+                // A job belongs to a destination, not whichever tab now has input.
+                if !done.declined {
+                    crate::menus::quicknav::transfer::destination_changed(&done.target);
+                    if done.replay.is_some() { panes::replay_changed(); }
+                }
+                if !done.declined && done.target == cur_dir() && !ui::searching() && !ui::asking() && !panes::parked() {
+                    navigate::tabs::refresh_view(h);
+                }
                 ui::status_dirty(h);
-                if let Some(e) = done.err { MessageBoxW(h, w(&e).as_ptr(), w("WinRust Explorer").as_ptr(), MB_ICONWARNING); }
+                if let Some(e) = done.err { MessageBoxW(h, w(&e).as_ptr(), w("Avalon Explorer").as_ptr(), MB_ICONWARNING); }
                 if let Some(seq) = done.cut { actions::cut_arrived(seq); }
+                if let Some(plan) = done.plan { copy_conflicts::panel::review(h, *plan); }
                 actions::drain_queued(h); // a paste that waited for this job
                 0
             }
@@ -222,9 +234,9 @@ pub(crate) unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
                     2 => nav(h, false),
                     3 if showing_drives() => {
                         let list = ST.with_borrow(|s| s.list);
-                        if let Some(drive) = drive_at(put(list, LVM_GETNEXTITEM, usize::MAX, LVNI_SELECTED as isize)) { properties(&drive); }
+                        if let Some(drive) = drive_at(put(list, LVM_GETNEXTITEM, usize::MAX, LVNI_SELECTED as isize)) { properties(h, &drive); }
                     }
-                    3 => { let (_, dir, sel) = selected(); properties(&sel.first().cloned().unwrap_or(dir)); }
+                    3 => { let (_, dir, sel) = selected(); if sel.is_empty() { properties(h, &dir); } else { properties_many(h, &sel); } }
                     5 => address_focus(),
                     _ => if let Some(p) = up_target(&cur_dir()) { load(h, p) },
                 }
@@ -307,26 +319,7 @@ pub(crate) unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
                 desk_thumbs::on_result(list, res);
                 0
             }
-            WM_GO => {
-                let (edit, list) = ST.with_borrow(|st| (st.edit, st.list));
-                if wp == 13 {
-                    let mut buf = vec![0u16; GetWindowTextLengthW(edit) as usize + 1];
-                    let n = GetWindowTextW(edit, buf.as_mut_ptr(), buf.len() as i32) as usize;
-                    let text = String::from_utf16_lossy(&buf[..n]);
-                    let text = text.trim().trim_matches('"');
-                    let query = if ui::asking() { Some(text.trim_start_matches('?')) } else { text.strip_prefix('?') };
-                    if let Some(q) = query {
-                        if !q.trim().is_empty() { search(h, q.trim()); SetFocus(list); return 0; } // keep the query in the bar
-                    } else if is_this_pc_address(text) || text.eq_ignore_ascii_case(pc_label()) {
-                        load(h, THIS_PC.into());
-                    } else {
-                        open_path(h, PathBuf::from(text));
-                    }
-                }
-                SetWindowTextW(edit, w(&address_text(&cur_dir())).as_ptr()); // also undoes a bad path / Esc
-                SetFocus(list);
-                0
-            }
+            WM_GO => { edits::submit(h, wp); 0 }
             WM_CONTEXTMENU if desk() => {
                 desk::context_menu(h, ST.with_borrow(|st| st.list), lp);
                 0
@@ -370,7 +363,6 @@ pub(crate) unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
             WM_DESKCHANGED => { SetTimer(h, 8, 300, None); 0 } // debounce
             WM_CLIPBOARDUPDATE => { PostMessageW(h, wm::WM_CLIPCUE, 0, 0); 0 }
             wm::WM_CLIPCUE => { clipcue::refresh(); 0 }
-            WM_TIMER if wp == MOVE_TIMER => { finish_move(h); 0 }
             WM_TIMER if !desk() && wp == 11 => { refresh_if_changed(h); 0 }
             WM_TIMER if !desk() && wp == RESORT_TIMER => {
                 KillTimer(h, RESORT_TIMER);
@@ -406,7 +398,6 @@ pub(crate) unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
             // Alt+F4 on the desktop or its icon list (Windows passes it up to us) ends up here. Like Explorer's desktop it
             // offers to shut down; DefWindowProcW would destroy the desktop, wallpaper and icons included (#189)
             WM_CLOSE if desk() => { power::ask(); 0 }
-            WM_CLOSE if defer_move_close() => 0,
             WM_DESTROY => { wm::NETWORK_NAV.bump(); wm::LISTING.bump(); cancel_dir_sizes(); if !desk() && GetWindowLongW(h, GWL_STYLE) as u32 & WS_OVERLAPPEDWINDOW != 0 { save_place(h); } windows_sys::Win32::System::DataExchange::RemoveClipboardFormatListener(h); shellwin::revoke(); PostQuitMessage(0); 0 }
             _ => DefWindowProcW(h, m, wp, lp),
         }

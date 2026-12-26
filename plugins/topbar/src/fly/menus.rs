@@ -42,6 +42,7 @@ pub(super) fn more(tile: u8) -> Option<Act> {
 
 /// Start's power buttons, left to right: lock, sleep, hibernate (where the PC can), restart, shut down.
 pub(super) fn power_order() -> &'static [u8] {
+    if crate::shell_preview::active() { return &[]; }
     static HIB: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     if *HIB.get_or_init(winrust_common::power::can_hibernate) { &[0, 1, 4, 2, 3] } else { &[0, 1, 2, 3] }
 }

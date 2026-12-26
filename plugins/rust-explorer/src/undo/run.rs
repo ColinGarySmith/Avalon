@@ -54,6 +54,7 @@ fn perform_undo(h: HWND, action: &UndoAction) -> UndoOutcome {
             Ok(()) => done(action.clone()),
             Err(e) => failed(action.clone(), e),
         },
+        UndoAction::Batch(_) => cancelled(action.clone()), // dispatched to a worker by the history owner
         UndoAction::Move(pairs) => move_back(h, pairs),
         UndoAction::Copy(pairs) => {
             let before: Vec<(PathBuf, PathBuf)> = pairs.iter().filter(|(_, dst)| fs::symlink_metadata(dst).is_ok()).cloned().collect();
@@ -108,6 +109,7 @@ fn perform_redo(h: HWND, action: &UndoAction) -> UndoOutcome {
             Ok(()) => done(action.clone()),
             Err(e) => failed(action.clone(), e),
         },
+        UndoAction::Batch(_) => cancelled(action.clone()), // dispatched to a worker by the history owner
         UndoAction::Move(pairs) => move_forward(h, pairs),
         UndoAction::Copy(pairs) => copy_forward(h, pairs),
         UndoAction::Layout { after, .. } => match layouts::apply_snapshot(after) {
@@ -142,6 +144,9 @@ pub(crate) fn undo_last(h: HWND) {
             warn(h, unsupported_text());
         }
         Take::Action { index, generation, action } => {
+            if let UndoAction::Batch(history) = &action {
+                if jobs::journal::start(h as isize, history.clone(), false) { return; }
+            }
             let outcome = perform_undo(h, &action);
             if let Some(remaining) = outcome.remaining {
                 // Keep a failed/partial action at its old position rather than pushing it over newer history.
@@ -170,6 +175,9 @@ pub(crate) fn redo_last(h: HWND) {
     match STACK.with_borrow_mut(|s| s.take_redo()) {
         Take::Empty | Take::Unsupported => {}
         Take::Action { index, generation, action } => {
+            if let UndoAction::Batch(history) = &action {
+                if jobs::journal::start(h as isize, history.clone(), true) { return; }
+            }
             let outcome = perform_redo(h, &action);
             if let Some(remaining) = outcome.remaining {
                 STACK.with_borrow_mut(|s| s.restore_redo(index, generation, remaining));
@@ -187,3 +195,13 @@ pub(crate) fn redo_last(h: HWND) {
     drain_pending();
 }
 
+
+/// Only the pane thread changes the stack. Changes made while replay was in
+/// flight are drained after the entry has been returned to its correct side.
+pub(crate) fn finish_replay(action: UndoAction, redo: bool, success: bool) {
+    STACK.with_borrow_mut(|stack| {
+        if redo == success { stack.push_undo(action); } else { stack.push_redo(action); }
+    });
+    OPERATING.set(false);
+    drain_pending();
+}

@@ -31,7 +31,8 @@ unsafe fn show_inline(hwnd: HWND, paths: &[PathBuf], extra: &[(u32, &str)], pt: 
             return Ok(if id == 0 { MenuChoice::Dismissed } else { MenuChoice::Custom(id as u32) });
         }
         if id > 0 {
-            let verb = if undoable { command_verb(&cm, id) } else { None };
+            let verb = command_verb(&cm, id);
+            if verb.as_deref() == Some("properties") { return Ok(MenuChoice::Custom(crate::MENU_PROPERTIES)); }
             if undoable {
                 match verb.as_deref() {
                     Some("delete") => return Ok(MenuChoice::Delete),
@@ -96,13 +97,13 @@ pub fn show(h: *mut c_void, paths: &[PathBuf], extra: &[(u32, &str)], at: Option
             Some(at) => POINT { x: at.x, y: at.y },
             None => { let mut pt = POINT::default(); GetCursorPos(&mut pt)?; pt }
         };
-        let shift = windows_sys::Win32::UI::Input::KeyboardAndMouse::GetKeyState(0x10) < 0; // VK_SHIFT
+        // More must include extended verbs even after the user releases Shift.
+        let shift = cfg!(feature = "shell-preview") || windows_sys::Win32::UI::Input::KeyboardAndMouse::GetKeyState(0x10) < 0;
         let desktop = crate::desk();
-        let themed = desktop && crate::desktop_menu_theme().exists();
+        let themed = if desktop { crate::desktop_menu_theme().exists() } else { cfg!(feature = "shell-preview") };
         if paths.iter().any(is_portable) {
             return show_inline(hwnd, paths, extra, pt, shift, themed, undoable);
         }
-
         struct EventHandle(usize);
         impl EventHandle {
             fn raw(&self) -> windows_sys::Win32::Foundation::HANDLE { self.0 as _ }
@@ -195,12 +196,11 @@ pub fn show(h: *mut c_void, paths: &[PathBuf], extra: &[(u32, &str)], at: Option
                 signal(Ok(if id == 0 { MenuChoice::Dismissed } else { MenuChoice::Custom(id as u32) }));
                 return;
             }
-            // the bin's own "properties" verb answers "not available" when invoked from here; ShellExecuteEx opens it (#1106)
-            if paths_owned.len() == 1 && crate::is_bin(&paths_owned[0]) && command_verb(&cm, id).as_deref() == Some("properties") {
+            let verb = command_verb(&cm, id);
+            if verb.as_deref() == Some("properties") {
                 signal(Ok(MenuChoice::Custom(crate::MENU_PROPERTIES)));
                 return;
             }
-            let verb = if undoable { command_verb(&cm, id) } else { None };
             if undoable {
                 let intercepted = match verb.as_deref() {
                     Some("delete") => Some(MenuChoice::Delete),

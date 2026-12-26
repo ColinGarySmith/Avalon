@@ -133,7 +133,7 @@ pub(crate) unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
                     ui::press(PROP_KEY);
                     InvalidateRect(h, ptr::null(), 0);
                     UpdateWindow(h);
-                    properties(&info.path);
+                    properties(h, &info.path);
                 }
             } else {
                 SetFocus(h);

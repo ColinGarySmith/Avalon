@@ -121,7 +121,7 @@ use rows::*;
 use screenshots::*;
 
 pub(crate) use dialogs::{ask_color, pick_file};
-pub(crate) use screenshots::record_key;
+pub(crate) use screenshots::{pick_folder, record_key};
 pub(crate) use wnd::bar_settings;
 
 /// True when the "Prevent changes to Taskbar and Start Menu Settings" GPO is on: the bar's settings are read-only.

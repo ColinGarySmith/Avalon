@@ -32,7 +32,7 @@ pub(crate) fn layout(w: i32) -> Layout {
     let sys = (power.0 - sc(4) - sys_w(), power.0 - sc(4));
     let wid = (sys.0 - widgets::width() - argus::width(), sys.0);
     let apps = (wid.0 - sc(24) * tray_count() as i32, wid.0);
-    let sl = i18n::style::start_left();
+    let sl = shell_preview::active() || i18n::style::start_left();
     let btns_len = primary_n() as i32;
     let lead = lead_keys().len() as i32;
     if show_labels() {
@@ -56,7 +56,7 @@ pub(crate) fn layout(w: i32) -> Layout {
         let row_w = compact_n * bw + labeled_n * lw + gaps;
         let right_limit = right_edge - row_w;
         let centered = (w - row_w) / 2;
-        let x0 = if i18n::style::align_left() { left_min } else { centered }.min(right_limit).max(left_min);
+        let x0 = if shell_preview::active() || i18n::style::align_left() { left_min } else { centered }.min(right_limit).max(left_min);
         let edge = x0 == left_min;
         let start_x = if sl { start_left_x } else { x0 + if opt(Opt::StartFirst) != 0 { 0 } else { lead * (bw + gap) } };
         let mut btn_x = Vec::with_capacity(labeled.len());
@@ -81,6 +81,7 @@ pub(crate) fn layout(w: i32) -> Layout {
     let total_n = (btns_len + lead).max(1); // + the search and Task View slots
     let group_n = (total_n - i32::from(sl)).max(1);
     let pitch = fit::compact_width(icon_px(), icon_air()); // the number `fit_content_w()` reserves per compact button
+    let pitch = if shell_preview::active() { pitch.max(sc(44)) } else { pitch };
     let gear_air = if gear_on_bar() { sc(GEAR_X.1 + 6) } else { 0 };
     let left_min = sc(GEAR_X.0) + if sl { pitch + gap } else { 0 } + gear_air; // clear of the gear (and Start if pinned left)
     let room = (apps.0 - sc(8) - left_min).max(sc(16)); // from the left end of the row to the tray icons
@@ -90,7 +91,7 @@ pub(crate) fn layout(w: i32) -> Layout {
     let right_limit = (apps.0 - sc(8) - group_w).max(left_min);
     let start_left_x = if sl { sc(GEAR_X.0) } else { 0 };
     let gear_x = if sl { sc(GEAR_X.0) + bw + gap } else { sc(GEAR_X.0) };
-    let x0 = if i18n::style::align_left() { left_min } else { ((w - group_w) / 2).clamp(left_min, right_limit) };
+    let x0 = if shell_preview::active() || i18n::style::align_left() { left_min } else { ((w - group_w) / 2).clamp(left_min, right_limit) };
     let start_x = if sl { start_left_x } else { x0 + if opt(Opt::StartFirst) != 0 { 0 } else { lead * (bw + gap) } };
     Layout { lead, gear_x, start_x, x0, bw, gap, power, apps, sys, wid, clock, btn_x: Vec::new(), btn_w: Vec::new(), edge: x0 == left_min }
 }
@@ -101,7 +102,7 @@ pub(crate) unsafe fn hit(hwnd: HWND, x: i32, y: i32) -> i32 {
     if !dropopen::inside(r.right, r.bottom, x, y) { return NONE; } // captured mouse events can be outside the bar
     // a side bar runs the same layout along its height
     let (x, l) = if vert() { (y, layout(r.bottom)) } else { (x, layout(r.right)) };
-    let (sl, gear) = (i18n::style::start_left(), gear_on_bar());
+    let (sl, gear) = (shell_preview::active() || i18n::style::start_left(), gear_on_bar());
     if mac_dock() {
         let n = primary_n() as i32;
         let (sx, sw, _) = mac::search();

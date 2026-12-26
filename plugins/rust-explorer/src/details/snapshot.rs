@@ -149,7 +149,7 @@ unsafe fn icon_bmp(icon: i32, px: i32) -> HBITMAP {
 }
 
 /// Draws the item's type icon into the `px` square at (x, y).
-pub(super) unsafe fn paint_icon(dc: HDC, icon: i32, x: i32, y: i32, px: i32) {
+pub(crate) unsafe fn paint_icon(dc: HDC, icon: i32, x: i32, y: i32, px: i32) {
     let ib = icon_bmp(icon, px);
     if ib.is_null() { return; }
     let src = CreateCompatibleDC(dc);

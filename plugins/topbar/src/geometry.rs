@@ -10,11 +10,13 @@ pub(super) fn rr(v: i32) -> i32 {
 
 /// The bar sits at the top of the screen (by position setting or tiling theme).
 pub(super) fn at_top() -> bool {
+    if shell_preview::active() { return shell_preview::at_top(); }
     !vert() && (i18n::style::side() == i18n::style::Side::Top || (style() == Style::Tiling && !dock()))
 }
 
 /// The bar stands on the left or right edge of the screen (its "width" is bar_h(), it spans the screen height).
 pub(super) fn vert() -> bool {
+    if shell_preview::active() { return false; }
     matches!(i18n::style::side(), i18n::style::Side::Left | i18n::style::Side::Right)
 }
 
@@ -31,6 +33,7 @@ pub(super) fn floating_bar() -> bool {
 
 /// The floating dock (a pill in the middle of the bottom edge); the macOS style is a dock too.
 pub(super) fn dock() -> bool {
+    if shell_preview::active() { return false; }
     floats(style(), i18n::style::side(), i18n::style::autohide(), i18n::style::floating(), opt(Opt::FloatDock) != 0)
 }
 /// The macOS style.
@@ -70,6 +73,7 @@ pub(super) fn dock_gap() -> i32 {
 
 /// Screen x and width of the bar: the whole screen, the dock, or a centered bar sized to its contents.
 pub(super) unsafe fn bar_x_w() -> (i32, i32) {
+    if let Some(bar) = shell_preview::bar_rect() { return (bar.left, bar.right - bar.left); }
     let (cx, left) = (barmon::width(), barmon::left());
     if mac_dock() {
         let w = mac::width();
@@ -158,6 +162,7 @@ pub(super) fn icon_sc(v: i32) -> i32 {
 }
 
 pub(super) fn bar_h() -> i32 {
+    if shell_preview::active() { return sc(32); }
     if mac_dock() {
         return mac::bar_height();
     }

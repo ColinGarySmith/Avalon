@@ -16,6 +16,9 @@ pub(crate) fn tip_text(k: i32) -> &'static str {
         RELOAD => t!("Обновить", "Refresh", ja: "最新の情報に更新", pt: "Atualizar", zh: "刷新", es: "Actualizar", de: "Aktualisieren", fr: "Actualiser", tr: "Yenile", tw: "重新整理", uk: "Оновити"),
         NEW => new_label(),
         SEARCH => t!("Поиск", "Search", ja: "検索", pt: "Pesquisar", zh: "搜索", es: "Buscar", de: "Suchen", fr: "Rechercher", tr: "Ara", tw: "搜尋", uk: "Пошук"),
+        DUAL => viewmode::dual_title(),
+        MORE if crate::recycle::visible() => crate::recycle::title(),
+        BIN_ACTION..=43 => crate::recycle::bar_label((k - BIN_ACTION) as usize),
         VIEW => viewmode::title(),
         MORE => t!("Меню папки", "Folder menu", ja: "フォルダー メニュー", pt: "Menu da pasta", zh: "文件夹菜单", es: "Menú de carpeta", de: "Ordner-Menü", fr: "Menu du dossier", tr: "Klasör menüsü", tw: "資料夾功能表", uk: "Меню теки"),
         SCOPE => t!("Область поиска (нажмите для смены)", "Search scope (click to switch)", ja: "検索範囲（クリックして切替）", pt: "Escopo da pesquisa (clique para alternar)", zh: "搜索范围（点击切换）", es: "Ámbito de búsqueda (clic para cambiar)", de: "Suchbereich (Klick zum Wechseln)", fr: "Portée de recherche (cliquer pour changer)", tr: "Arama kapsamı (değiştirmek için tıkla)", tw: "搜尋範圍（按一下即可切換）", ko: "검색 범위 (클릭하여 전환)", uk: "Область пошуку (натисніть для зміни)"),
@@ -38,9 +41,9 @@ pub(crate) fn tip_text(k: i32) -> &'static str {
 pub(crate) fn key_rect(l: &Layout, k: i32) -> Option<RECT> {
     match k {
         BACK => Some(l.back), FWD => Some(l.fwd), UP => Some(l.up), RELOAD => Some(l.reload), NEW => Some(l.new),
-        SEARCH => Some(l.search), VIEW => Some(l.view), SIDE => Some(l.side), MORE => Some(l.more), PLUS => Some(l.plus),
+        SEARCH => Some(l.search), VIEW => Some(l.view), DUAL => Some(l.dual), BIN_ACTION..=43 => l.bin.get((k - BIN_ACTION) as usize).copied(), SIDE => Some(l.side), MORE => Some(l.more), PLUS => Some(l.plus),
         SCOPE => { let r = SCOPE_RECT.get(); (r.right > r.left).then_some(r) }
-        k if (CMD..CMD_END).contains(&k) => l.cmds.get((k - CMD) as usize).copied(),
+        k if (CMD..CMD_END).contains(&k) => l.command_ids.visible().iter().position(|&id| id == (k - CMD) as usize).and_then(|slot| l.cmds.get(slot).copied()),
         _ => None,
     }
 }
@@ -81,12 +84,20 @@ pub(crate) unsafe fn hide_tip(hwnd: HWND) {
 
 /// Shows the tooltip of toolbar element `k` right under its button.
 pub(crate) unsafe fn show_tip(hwnd: HWND, k: i32) {
-    let text = tip_text(k);
+    let caption;
+    let text = if k == DUAL {
+        caption = viewmode::dual_caption().replace('\t', "  ");
+        caption.as_str()
+    } else { tip_text(k) };
     if text.is_empty() { return; }
     let mut cr: RECT = std::mem::zeroed();
     GetClientRect(hwnd, &mut cr);
     let l = layout(cr.right, ST.with(|c| c.try_borrow().map_or(1, |s| s.tabs.len())));
     let Some(r) = key_rect(&l, k) else { return };
+    show_label_tip(hwnd, r, text);
+}
+
+pub(crate) unsafe fn show_label_tip(hwnd: HWND, r: RECT, text: &str) {
     let mut tw = TIPWND.get() as HWND;
     if tw.is_null() {
         let inst = GetModuleHandleW(ptr::null());
@@ -103,10 +114,8 @@ pub(crate) unsafe fn show_tip(hwnd: HWND, k: i32) {
     let of = SelectObject(dc, f);
     let mut tr = rc(0, 0, 0, 0);
     DrawTextW(dc, w(text).as_ptr(), -1, &mut tr, DT_CALCRECT | DT_NOPREFIX | DT_SINGLELINE);
-    SelectObject(dc, of);
-    DeleteObject(f);
-    ReleaseDC(tw, dc);
-    let (t_w, t_h) = (tr.right + sc(20), tr.bottom + sc(10));
+
+
     let mut at = POINT { x: r.left, y: r.top };
     ClientToScreen(hwnd, &mut at);
     let bw = r.right - r.left;
@@ -118,11 +127,26 @@ pub(crate) unsafe fn show_tip(hwnd: HWND, k: i32) {
     } else {
         rc(0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN))
     };
+    let limit = (area.right-area.left-sc(20)).max(1);
+    if tr.right > limit {
+        tr = rc(0,0,limit,0);
+        DrawTextW(dc, w(text).as_ptr(), -1, &mut tr, DT_CALCRECT | DT_NOPREFIX | DT_WORDBREAK);
+    }
+    SelectObject(dc, of);
+    DeleteObject(f);
+    ReleaseDC(tw, dc);
+    let (t_w, t_h) = (tr.right + sc(20), tr.bottom + sc(10));
     let (x, y) = tip_pos(anchor, (t_w, t_h), area, sc(TIP_GAP));
     TIPTEXT.replace(text.to_owned());
-    SetWindowRgn(tw, CreateRoundRectRgn(0, 0, t_w + 1, t_h + 1, sc(8), sc(8)), 1);
+    tip_region(tw, t_w, t_h);
     SetWindowPos(tw, HWND_TOPMOST, x, y, t_w, t_h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
     InvalidateRect(tw, ptr::null(), 1);
+}
+
+unsafe fn tip_region(hwnd: HWND, w: i32, h: i32) {
+    let region = if square() { CreateRectRgn(0, 0, w, h) }
+        else { CreateRoundRectRgn(0, 0, w + 1, h + 1, sc(8), sc(8)) };
+    if !region.is_null() && SetWindowRgn(hwnd, region, 1) == 0 { DeleteObject(region); }
 }
 
 /// Floating hint that follows the pointer while a dragged tab is outside the tab bar.
@@ -150,7 +174,7 @@ pub(crate) unsafe fn show_drag_hint(hwnd: HWND, x: i32, y: i32, text: &str) {
         let (t_w, t_h) = (tr.right + sc(20), tr.bottom + sc(10));
         TIPSIZE.set((t_w, t_h));
         TIPTEXT.replace(text.to_owned());
-        SetWindowRgn(tw, CreateRoundRectRgn(0, 0, t_w + 1, t_h + 1, sc(8), sc(8)), 1);
+        tip_region(tw, t_w, t_h);
         InvalidateRect(tw, ptr::null(), 1);
     }
     let (t_w, t_h) = TIPSIZE.get();

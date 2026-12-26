@@ -3,20 +3,13 @@ use super::{HistoryEvent, UndoAction, record, record_unsupported};
 
 pub(crate) fn shell_paste(h: HWND, cut: bool, paths: &[PathBuf], dir: &Path) -> bool {
     let clash = dir.starts_with(sh::PORTABLE) || jobs::clashes(paths, dir);
-    let selected;
-    let paths = if !cut && clash && dir.is_absolute() {
-        if let Some(taken) = copy_conflicts::local(paths, dir) {
-            match copy_conflicts::prompt(h, paths, dir, &taken) {
-                Ok(Some(keep)) if !keep.is_empty() => {
-                    selected = keep.into_iter().map(|i| paths[i].clone()).collect::<Vec<_>>();
-                    // Windows may rename or skip a late collision. Keep the original batch's conservative Undo behavior.
-                    &selected[..]
-                }
-                Ok(_) => return false,
-                Err(e) => { warn(h, &e); return false; }
-            }
-        } else { paths } // a mixed tree or unknown metadata: keep Windows' original conflict/recovery UI
-    } else { paths };
+    if !desk() && !h.is_null() && dir.is_absolute() && !dir.starts_with(sh::PORTABLE)
+        && !paths.is_empty() && paths.iter().all(|p| p.is_absolute() && !p.starts_with(sh::PORTABLE)) {
+        if copy_conflicts::pending() || jobs::busy() {
+            return crate::actions::queue_copy(paths, dir, cut.then_some(0));
+        }
+        return jobs::batch::plan(h as isize, paths, dir, cut.then_some(0));
+    }
     let plan: Vec<(PathBuf, PathBuf)> = if clash {
         Vec::new()
     } else {

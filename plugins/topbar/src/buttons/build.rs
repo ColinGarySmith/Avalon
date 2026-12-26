@@ -1,7 +1,7 @@
 use super::*;
 
 pub(crate) fn refresh_buttons() {
-    if file_manager::replacement() != i18n::replacement_file_manager() {
+    if !shell_preview::active() && file_manager::replacement() != i18n::replacement_file_manager() {
         unsafe { load_pins(); }
     }
     let mut wins: Vec<HWND> = Vec::new();
@@ -184,7 +184,9 @@ fn build_buttons(wins: Vec<HWND>) -> Vec<Btn> {
         btns.extend(rest);
     });
     let mut primary = btns.len();
-    if opt(Opt::OwnMonitor) != 0 && second::enabled() {
+    if shell_preview::active() {
+        shell_preview::tag_monitors(&mut btns);
+    } else if opt(Opt::OwnMonitor) != 0 && second::enabled() {
         // Asked by geometry, never by the bar window's current monitor: a bar that slides away (fullscreen, auto-hide)
         // can end up at the other monitor's edge, which made the secondary bar think it had no windows (pins only).
         let main = unsafe { mon_id(crate::barmon::hmon()) };

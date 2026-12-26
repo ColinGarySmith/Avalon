@@ -21,24 +21,27 @@ pub(super) fn is_pic(p: &std::path::Path) -> bool {
     p.extension().and_then(|e| e.to_str()).is_some_and(|e| ["jpg", "jpeg", "jfif", "png", "bmp", "gif", "tif", "tiff", "webp", "heic", "avif"].contains(&e.to_ascii_lowercase().as_str()))
 }
 
-pub(super) fn properties(path: &PathBuf) {
-    let (f, v) = (w(&path.to_string_lossy()), w("properties"));
-    let mut sei: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
-    sei.cbSize = size_of::<SHELLEXECUTEINFOW>() as u32;
-    sei.fMask = 0x0C; // SEE_MASK_INVOKEIDLIST
-    sei.lpVerb = v.as_ptr(); sei.lpFile = f.as_ptr(); sei.nShow = SW_SHOW;
-    unsafe { ShellExecuteExW(&mut sei) };
+pub(super) fn properties(h: HWND, path: &Path) {
+    properties_many(h, &[path.to_path_buf()]);
 }
 
 pub(super) fn properties_many(h: HWND, paths: &[PathBuf]) {
-    match paths {
-        [] => {}
-        [one] => properties(one),
-        many => {
-            if let Ok(data) = sh::data_object_for(h, many) {
-                let _ = unsafe { windows::Win32::UI::Shell::SHMultiFileProperties(&data, 0) };
-            }
-        }
+    if paths.is_empty() { return; }
+    if paths.iter().all(|p| p.is_absolute() && !sh::is_portable(p) && !is_bin(p)) {
+        crate::properties::open(h, paths);
+        return;
+    }
+    // Namespace providers (e.g. MTP, Recycle Bin) own their non-filesystem attributes.
+    if let [one] = paths {
+        let (f, v) = (w(&one.to_string_lossy()), w("properties"));
+        let mut sei: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
+        sei.cbSize = size_of::<SHELLEXECUTEINFOW>() as u32;
+        sei.hwnd = h;
+        sei.fMask = 0x0C;
+        sei.lpVerb = v.as_ptr(); sei.lpFile = f.as_ptr(); sei.nShow = SW_SHOW;
+        unsafe { ShellExecuteExW(&mut sei) };
+    } else if let Ok(data) = sh::data_object_for(h, paths) {
+        let _ = unsafe { windows::Win32::UI::Shell::SHMultiFileProperties(&data, 0) };
     }
 }
 
@@ -176,11 +179,19 @@ pub(super) fn materialize(arc: &Path, names: &[String]) -> Result<Vec<PathBuf>, 
         }
     }
     // never into a folder an earlier run (same process id) left behind
+    fs::create_dir_all(&root).map_err(|e| e.to_string())?;
     let out = loop {
         let out = root.join(format!("{}-{}", std::process::id(), N.fetch_add(1, Relaxed)));
-        if !out.exists() { break out; }
+        match fs::create_dir(&out) {
+            Ok(()) => break out,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e.to_string()),
+        }
     };
-    zipx::extract_some(arc, names, &out)?;
+    if let Err(error) = zipx::extract_some(arc, names, &out) {
+        let _ = fs::remove_dir_all(&out);
+        return Err(error);
+    }
     let _ = fs::write(out.with_extension("done"), ""); // newer than anything just taken out
     Ok(names.iter().map(|n| out.join(n.rsplit('/').next().unwrap_or(n))).collect())
 }
@@ -212,7 +223,7 @@ pub(super) unsafe fn activate(h: HWND, p: PathBuf, is_dir: bool) {
         },
         _ => p,
     };
-    let zip = !is_dir && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")) && p.is_file();
+    let zip = !is_dir && jobs::is_archive(&p) && p.is_file();
     if is_bin(&p) { let _ = std::process::Command::new(env::current_exe().unwrap_or_default()).arg("--bin").spawn(); }
     else if (is_dir || zip) && desk() { let _ = std::process::Command::new(env::current_exe().unwrap_or_default()).arg(p).spawn(); }
     else if is_dir { load(h, p) }

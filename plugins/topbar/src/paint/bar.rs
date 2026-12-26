@@ -47,7 +47,6 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
     let of = SelectObject(dc, f_txt);
 
     'horiz: {
-
     if vert() {
         paint_vert(dc, cr, [f_txt, f_small, f_glyph, f_bold]);
         break 'horiz;
@@ -76,7 +75,7 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
 
     paint_lead(dc, &l, hot, f_glyph, cell);
 
-    // Start, pinned apps, open windows (center)
+    // Start, pinned apps, and open windows
     SelectObject(dc, f_txt);
     BTNS.with_borrow(|btns| {
         let n = btns.len().min(PRIMARY_N.get());
@@ -98,7 +97,8 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
             } else if settled || i == 0 { l.btn_pos(i as i32) } else { slide_x(&keys[i], l.btn_pos(i as i32)) };
             let bw = l.btn_width(i as i32);
             let r = RECT { left: x, top, right: x + bw, bottom: bot };
-            let labeled = show_labels() && i > 0 && !b.wins.is_empty() && bw > l.bw + sc(16);
+            let draw_icon = !shell_preview::active() || shell_preview::task_icons();
+            let labeled = show_labels() && i > 0 && !b.wins.is_empty() && (bw > l.bw + sc(16) || !draw_icon);
             let act = b.wins.contains(&fg);
             let att = !act && flash_phase() && flashing_in(&b.wins); // flashing: blinks until it is activated (#129)
             let (th, ta, tp) = (if lifted { 1.0 } else { hv(i as i32, hot == i as i32) }, hv(2000 + i as i32, act), press_t(i as i32));
@@ -112,6 +112,11 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
                 fill(dc, r, mix(pal().bg, pal().accent, 0.4), rad);
             }
             if i == 0 {
+                if shell_preview::active() {
+                    let ink = if fly::is_open(fly::Kind::Start) { pal().accent } else { pal().text };
+                    text(dc, t!("Пуск", "Start"), r, ink, DT_CENTER);
+                    continue;
+                }
                 // Windows logo in four tiles, lit from the top left; grows a little on hover, squeezes on click
                 start_logo(dc, r, th, tp);
                 continue;
@@ -125,10 +130,13 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
                 let isz = (icon_px().min(labeled_icon_cap()).min((bot - top - sc(8)).max(sc(12))) as f32 * (1.0 - 0.10 * tp)) as i32;
                 let (pl, gl) = bar_label_pad();
                 let ix = x + pl;
-                task_icon(dc, ic, ix, mid - isz / 2 - sc(1) - (sc(1) as f32 * th) as i32, isz, att, &b.wins);
+                if draw_icon {
+                    task_icon(dc, ic, ix, mid - isz / 2 - sc(1) - (sc(1) as f32 * th) as i32, isz, att, &b.wins);
+                }
                 let min = b.wins.iter().all(|&w| IsIconic(w) != 0);
                 let tc = if act || att { pal().text } else if min { mix(pal().dim, pal().text, 0.3) } else { mix(pal().text, pal().dim, 0.15) };
-                text(dc, &b.title, RECT { left: ix + isz + gl, top, right: x + bw - pl, bottom: bot - sc(2) }, tc, DT_LEFT);
+                let label_x = if draw_icon { ix + isz + gl } else { ix };
+                text(dc, &b.title, RECT { left: label_x, top, right: x + bw - pl, bottom: bot - sc(2) }, tc, DT_LEFT);
                 let pw = sc(8) + (sc(16) as f32 * ta) as i32;
                 let py = bot - mark_gap;
                 let col = if act || att { pal().accent } else if min { mix(pal().dim, pal().bg, 0.45) } else { pal().dim };
@@ -258,7 +266,6 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
         fill(dc, RECT { left: hx, top, right: hx + hw, bottom: bot }, mix(p.bg, p.line, 0.6 + 0.4 * t), 0);
     }
     }
-
     if style().glass() {
         liquid::present(hwnd, dc, bits, cr.right, h);
     } else {

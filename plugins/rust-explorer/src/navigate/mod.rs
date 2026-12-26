@@ -9,12 +9,19 @@ const SEE_MASK_FLAG_NO_UI: u32 = 0x0000_0400;
 
 /// Back / forward along the visited-folder trail.
 pub(super) fn nav(h: HWND, back: bool) {
-    let to = ST.with_borrow_mut(|st| if back { st.hist.back() } else { st.hist.forward() });
-    if let Some(p) = to {
-        NAV.store(true, Relaxed);
-        load(h, p);
-        NAV.store(false, Relaxed);
-    }
+    if desk() { return; }
+    tabs::save_tab_view();
+    let Some((i, old, path)) = ST.with_borrow_mut(|st| {
+        let trail = &mut st.tabs.get_mut(st.active)?.trail;
+        let old = trail.pos;
+        let path = if back { trail.back()? } else { trail.forward()? };
+        Some((st.active, old, path))
+    }) else { return };
+    NAV.store(true, Relaxed);
+    load(h, path.clone());
+    NAV.store(false, Relaxed);
+    if cur_dir() == path { tabs::resume(h, i); }
+    else { ST.with_borrow_mut(|st| st.tabs[i].trail.pos = old); }
 }
 
 pub(super) fn w(s: &str) -> Vec<u16> { s.encode_utf16().chain([0]).collect() }
@@ -215,14 +222,16 @@ pub(super) fn this_pc(path: &Path) -> bool { path.as_os_str() == THIS_PC }
 pub(super) fn pc_label() -> &'static str { t!("Этот компьютер", "This PC", ja: "PC", pt: "Este Computador", zh: "此电脑", es: "Este equipo", de: "Dieser PC", fr: "Ce PC", tr: "Bu Bilgisayar", tw: "本機", ko: "내 PC", uk: "Цей ПК") }
 
 pub(super) fn address_text(path: &Path) -> String {
-    if this_pc(path) { pc_label().into() } else { path.to_string_lossy().into_owned() }
+    if path == Path::new(BIN) { recycle::title().into() } else if this_pc(path) { pc_label().into() } else { path.to_string_lossy().into_owned() }
 }
 
 pub(super) fn window_target() -> (PathBuf, Option<String>) {
+    if bin_wanted() { return (BIN.into(), None); }
     if namespace_target().as_deref().is_some_and(is_this_pc_address) { (THIS_PC.into(), None) } else { start_target() }
 }
 
 pub(super) fn up_target(path: &Path) -> Option<PathBuf> {
+    if path == Path::new(BIN) { return Some(THIS_PC.into()); }
     if unc_server(path).is_some() { return Some(THIS_PC.into()); } // \\server: up to This PC
     if let Some(server) = unc_root_server(path) { return Some(PathBuf::from(format!(r"\\{server}"))); } // \\server\share: up to the server's shares
     path.parent().filter(|p| !p.as_os_str().is_empty()).map(Path::to_path_buf)
@@ -236,6 +245,7 @@ pub(super) fn drive_at(i: isize) -> Option<PathBuf> {
 }
 
 pub(super) fn label(dir: &PathBuf) -> String {
+    if dir == Path::new(BIN) { return recycle::title().into(); }
     if this_pc(dir) { return pc_label().into(); }
     dir.file_name().map_or_else(|| dir.to_string_lossy().into_owned(), |n| n.to_string_lossy().into_owned())
 }
@@ -249,7 +259,8 @@ pub(super) fn col(list: HWND, i: i32, text: &str, width: i32) {
 }
 
 
-mod tabs;
+mod place;
+pub(crate) mod tabs;
 mod view;
 pub(super) use tabs::{parse_tab_move, tab_close, tab_close_at, tab_detach, tab_drop_index, tab_give, tab_insert, tab_move, tab_new, tab_open, tab_select};
 pub(super) use view::{replace_normal_imagelist, set_thumb_size, set_thumbs, toggle_view, zoom};
@@ -260,7 +271,7 @@ pub(super) fn sample_state(dir: &str, names: &[&str]) -> RefCell<State> {
         list: ptr::null_mut(), main_list: ptr::null_mut(), glist: ptr::null_mut(), grouped_icons: false, collapsed: 0, hidden: Default::default(), ghiml: 0, tab: ptr::null_mut(), edit: ptr::null_mut(),
         dir: PathBuf::from(dir), labels: vec![],
         rows: names.iter().map(|&n| Row { name: n.into(), dir: false, size: 0, time: 0, icon: -1, thumb: -2, hdr: false, grp: -1 }).collect(),
-        thumbs: false, himl: 0, tabs: vec![], active: 0, hist: Hist::default(),
+        thumbs: false, himl: 0, tabs: vec![], active: 0, 
     })
 }
 

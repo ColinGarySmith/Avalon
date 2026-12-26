@@ -1,6 +1,5 @@
 #![allow(unsafe_op_in_unsafe_fn)]
 use super::*;
-use std::path::Path;
 use windows_sys::Win32::{UI::Input::KeyboardAndMouse::{GetFocus}};
 use winrust_common::{lang, Lang, t, tf};
 
@@ -171,61 +170,107 @@ pub unsafe fn list_draw(lp: LPARAM) -> LRESULT {
                 draw_group_heading(dc, rc(r.left, r.top, right, r.bottom), &name[1..], folded, ROWHOT.get() == i as isize);
                 return CDRF_SKIPDEFAULT as isize;
             }
-            let sel = SendMessageW(list, LVM_GETITEMSTATE, i, (LVIS_SELECTED | LVIS_DROPHILITED) as isize) as u32 & (LVIS_SELECTED | LVIS_DROPHILITED) != 0; // or a drag is over it
+            let state = SendMessageW(list, LVM_GETITEMSTATE, i, (LVIS_SELECTED | LVIS_DROPHILITED | LVIS_FOCUSED) as isize) as u32;
+            let sel = state & (LVIS_SELECTED | LVIS_DROPHILITED) != 0;
             let hot = ROWHOT.get() == i as isize;
             let focus = GetFocus() == list;
-            let pill = rc(sc(CARD_X), r.top + sc(CARD_TOP), right - sc(CARD_X), r.bottom - sc(CARD_BOTTOM));
-            let bg = match (sel, focus) {
-                (true, true) => mix(listbg(), pal().accent, if hot { 0.26 } else { 0.20 }),
-                (true, false) => mix(listbg(), pal().text, 0.10),
-                _ if hot => mix(listbg(), pal().text, 0.055),
-                _ => listbg(),
-            };
-            if clip == clipcue::COPY {
-                // a copied file waiting to be pasted: a thin accent outline round the row
-                fill(dc, pill, mix(listbg(), pal().accent, 0.55), sc(10));
-                fill(dc, rc(pill.left + 1, pill.top + 1, pill.right - 1, pill.bottom - 1), bg, sc(10) - 2);
-            } else if bg != listbg() { fill(dc, pill, bg, sc(10)); }
-            if sel { fill(dc, rc(pill.left, pill.top + sc(8), pill.left + sc(3), pill.bottom - sc(8)), if focus { pal().accent } else { pal().dim }, sc(3)); }
-            // columns from the header widths (left of the row = minus the horizontal scroll)
-            let cw: Vec<i32> = (0..4).map(|k| SendMessageW(list, LVM_GETCOLUMNWIDTH, k, 0) as i32).collect();
-            let x: Vec<i32> = (0..4).map(|k| r.left + cw[..k].iter().sum::<i32>()).collect();
+            let pill = card_rect(r, cr);
+            let cw = [0, 1, 2, 3].map(|k| SendMessageW(list, LVM_GETCOLUMNWIDTH, k, 0) as i32);
+            let x = [r.left, r.left + cw[0], r.left + cw[0] + cw[1], r.left + cw[0] + cw[1] + cw[2]];
             let himl = SendMessageW(list, LVM_GETIMAGELIST, LVSIL_SMALL as usize, 0);
             let (mut iw, mut ih) = (0, 0);
             ImageList_GetIconSize(himl as _, &mut iw, &mut ih);
-            if icon >= 0 && clip == clipcue::CUT { draw_dimmed(himl, icon, dc, x[0] + sc(16), (pill.top + pill.bottom - ih) / 2, iw, ih); } // a cut file waits half-faded, like in Explorer
-            else if icon >= 0 { ImageList_Draw(himl as _, icon, dc, x[0] + sc(16), (pill.top + pill.bottom - ih) / 2, ILD_TRANSPARENT); }
             let (f_name, f_det) = list_fonts();
             SetBkMode(dc, TRANSPARENT as i32);
             let of = SelectObject(dc, f_name as HFONT);
-            let p = Path::new(&name);
-            let hit_of_search = p.is_absolute(); // search hits are absolute paths: the name column shows only the file name
-            let shown = if drives { drive_text(&name, 0) } else {
-                let raw = if hit_of_search { p.file_name().map_or(name.clone(), |n| n.to_string_lossy().into_owned()) } else { name.clone() };
-                crate::shown_name(&raw, false)
-            };
-            if EDIT_ROW.get() == i as isize {
+            let shown = detail_name(&name, drives);
+            let label = name_cell(r, x[1], iw);
+            let focused = focus && state & LVIS_FOCUSED != 0;
+            let editing = EDIT_ROW.get() == i as isize;
+            if !(look::COMPACT && editing) && (sel || hot || focused || clip == clipcue::COPY) {
+                let mark = if preferences::full_row_select() { pill } else { label_bounds(dc, &shown, r, label, x[1]) };
+                if sel || hot { fill(dc, mark, if sel { pal().active } else { pal().hover }, 0); }
+                if focused || clip == clipcue::COPY { frame_mark(dc, mark); }
+            }
+            let (ix, iy) = (x[0] + sc(look::ICON_X), (pill.top + pill.bottom - ih) / 2);
+            if icon >= 0 && clip == clipcue::CUT { draw_dimmed(himl, icon, dc, ix, iy, iw, ih); }
+            else if icon >= 0 && !(look::COMPACT && is_dir && !drives && draw_stock_folder(dc, icon, ix, iy, iw, ih)) {
+                draw_file_icon(himl,icon,dc,ix,iy,iw,ih);
+            }
+            if editing && look::COMPACT {
                 let er = EDIT_RECT.get();
-                let frame = rc(er.left - sc(5), er.top - sc(3), er.right + sc(5), er.bottom + sc(3));
+                let pad = sc(look::LABEL_PAD);
+                let frame = rc(er.left - pad, label.top, er.right + pad, label.bottom);
+                fill(dc, frame, look::roles().outline, 0);
+                fill(dc, rc(frame.left + 1, frame.top + 1, frame.right - 1, frame.bottom - 1), self::pill(), 0);
+            } else if editing {
+                let er = EDIT_RECT.get();
+                let frame = rc(er.left - sc(5), (er.top - sc(3)).max(pill.top), er.right + sc(5), (er.bottom + sc(3)).min(pill.bottom));
                 fill(dc, frame, pal().line, sc(5));
                 fill(dc, rc(frame.left + 1, frame.top + 1, frame.right - 1, frame.bottom - 1), self::pill(), sc(4));
                 fill(dc, rc(frame.left + 1, frame.bottom - sc(2), frame.right - 1, frame.bottom), pal().accent, sc(2));
             } else {
-                text(dc, &shown, rc(x[0] + sc(16) + iw + sc(12), pill.top, x[1] - sc(8), pill.bottom), pal().text, DT_LEFT);
+                text(dc, &shown, label, pal().text, DT_LEFT);
             }
             SelectObject(dc, f_det as HFONT);
-            let dim = if sel { mix(pal().dim, pal().text, 0.45) } else { pal().dim };
-            let details = if drives { drive_text(&name, 1) } else { friendly_date(time) };
-            text(dc, &details, rc(x[1] + sc(10), pill.top, x[2] - sc(8), pill.bottom), dim, DT_LEFT);
+            let dim = pal().dim;
+            let pad = sc(look::CELL_PAD);
+            let details = if drives { drive_text(&name, 1) } else { detail_date(time) };
+            text(dc, &details, rc(x[1] + pad, pill.top, x[2] - pad, pill.bottom), dim, DT_LEFT);
             let kind = if drives { drive_text(&name, 2) } else { type_text(&name, is_dir) };
-            text(dc, &kind, rc(x[2] + sc(10), pill.top, x[3] - sc(8), pill.bottom), dim, DT_LEFT | DT_PATH_ELLIPSIS);
+            text(dc, &kind, rc(x[2] + pad, pill.top, x[3] - pad, pill.bottom), dim, DT_LEFT | DT_PATH_ELLIPSIS);
             if drives || size != SIZE_UNKNOWN { // folders show their size once the background walk has found it
                 let capacity = if drives { drive_text(&name, 3) } else { size_text(size) };
-                text(dc, &capacity, rc(x[3] + sc(10), pill.top, x[3] + cw[3] - sc(14), pill.bottom), dim, DT_LEFT);
+                text(dc, &capacity, rc(x[3] + pad, pill.top, x[3] + cw[3] - pad, pill.bottom), dim, DT_RIGHT);
             }
             SelectObject(dc, of);
             CDRF_SKIPDEFAULT as isize
         }
         _ => CDRF_DODEFAULT as isize,
+    }
+}
+
+fn detail_date(time: u64) -> String {
+    if look::COMPACT { date_text(time) } else { friendly_date(time) }
+}
+
+unsafe fn frame_mark(dc: HDC, rect: RECT) {
+    let brush = CreateSolidBrush(if look::COMPACT { look::roles().outline } else { pal().accent });
+    FrameRect(dc, &rect, brush);
+    DeleteObject(brush);
+}
+
+thread_local! {
+    static STOCK_FOLDER: Cell<i32> = const { Cell::new(-1) };
+    static FOLDER: Cell<(u32, HBRUSH)> = const { Cell::new((0, ptr::null_mut())) };
+}
+
+pub(crate) fn init_details_icons() {
+    if look::COMPACT { STOCK_FOLDER.set(stock_icon(SIID_FOLDER)); }
+}
+
+unsafe fn draw_stock_folder(dc: HDC, icon: i32, x: i32, y: i32, w: i32, h: i32) -> bool {
+    if icon != STOCK_FOLDER.get() || w < 8 || h < 8 { return false; }
+    draw_folder_glyph(dc, x, y, w, h);
+    true
+}
+
+pub(crate) unsafe fn draw_file_icon(himl: isize, icon: i32, dc: HDC, ix: i32, iy: i32, iw: i32, ih: i32) {
+    if !look::COMPACT || !preferences::tint() || !super::tint::draw(himl as _, icon, dc, rc(ix, iy, ix + iw, iy + ih)) {
+        ImageList_Draw(himl as _, icon, dc, ix, iy, ILD_TRANSPARENT);
+    }
+}
+
+pub(crate) unsafe fn draw_folder_glyph(dc: HDC, x: i32, y: i32, w: i32, h: i32) {
+    let ink = look::roles().folder;
+    let (last, mut brush) = FOLDER.get();
+    if brush.is_null() || last != ink {
+        if !brush.is_null() { DeleteObject(brush); }
+        brush = CreateSolidBrush(ink);
+        FOLDER.set((ink, brush));
+    }
+    {
+        FillRect(dc, &rc(x + 1, y + h / 5, x + w / 2, y + h / 2), brush);
+        FillRect(dc, &rc(x + 1, y + h / 3, x + w - 1, y + h - 2), brush);
     }
 }

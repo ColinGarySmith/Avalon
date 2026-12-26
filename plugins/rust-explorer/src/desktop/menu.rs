@@ -153,7 +153,7 @@ pub(crate) unsafe fn bg_menu(h: HWND, at: Option<POINT>) {
             if !desk() && !made.is_empty() { select_paths(&made); }
             return;
         }
-        5 => properties(&dir),
+        5 => properties(h, &dir),
         _ => {}
     }
     if id != 0 { reload(h); }

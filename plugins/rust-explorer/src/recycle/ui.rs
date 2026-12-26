@@ -1,16 +1,17 @@
 //! rust-explorer --bin: window creation, background reload, commands, and layout.
 
-use super::paint::{buttons, count, inside, matches, rc, search_rect, title};
+use super::paint::{buttons, count, inside, matches, rc, title};
+use super::standalone::search_rect;
 use super::{window, *};
-use crate::{put, warn, SORT_ASC, SORT_COL};
+use crate::{put, warn};
 use std::collections::HashSet;
-use windows_sys::Win32::{Graphics::Gdi::*, System::LibraryLoader::GetModuleHandleW, UI::{Controls::*, Input::KeyboardAndMouse::SetFocus, Shell::*, WindowsAndMessaging::*}};
+use windows_sys::Win32::{Graphics::Gdi::*, System::LibraryLoader::GetModuleHandleW, UI::{Controls::*, Input::KeyboardAndMouse::{GetFocus, SetFocus}, Shell::*, WindowsAndMessaging::*}};
 use winrust_common::{t, tf};
 
 pub fn run() {
     unsafe {
-        SORT_COL.store(2, Relaxed); // the header's arrow: newest deletion first
-        SORT_ASC.store(false, Relaxed);
+        BIN_SORT_COL.store(2, Relaxed); // the header's arrow: newest deletion first
+        BIN_SORT_ASC.store(false, Relaxed);
         let inst = GetModuleHandleW(ptr::null());
         let cls = w("RxBin");
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(window::proc), hInstance: inst, lpszClassName: cls.as_ptr(), hCursor: LoadCursorW(ptr::null_mut(), IDC_ARROW), hIcon: LoadIconW(inst, 1 as _), hbrBackground: CreateSolidBrush(crate::ui::pal().bg), ..std::mem::zeroed() });
@@ -18,7 +19,9 @@ pub fn run() {
         let h = CreateWindowExW(0, cls.as_ptr(), w(title()).as_ptr(), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, p.x, p.y, p.w, p.h, ptr::null_mut(), ptr::null_mut(), inst, ptr::null());
         crate::ui::dark_title(h);
         winrust_common::icons::apply(h, 1);
+        layout(h);
         ShowWindow(h, SW_SHOWNORMAL);
+        RedrawWindow(h, ptr::null(), ptr::null_mut(), RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN | RDW_UPDATENOW);
         let mut msg: MSG = std::mem::zeroed();
         while winrust_common::msg::next(&mut msg) {
             TranslateMessage(&msg);
@@ -29,7 +32,7 @@ pub fn run() {
 
 pub(super) unsafe fn create(h: HWND) {
     let inst = GetModuleHandleW(ptr::null());
-    let style = WS_CHILD | WS_VISIBLE | WS_TABSTOP | LVS_REPORT | LVS_SHOWSELALWAYS | LVS_SHAREIMAGELISTS | LVS_OWNERDATA;
+    let style = WS_CHILD | WS_TABSTOP | LVS_REPORT | LVS_SHOWSELALWAYS | LVS_SHAREIMAGELISTS | LVS_OWNERDATA;
     let list = CreateWindowExW(0, w("SysListView32").as_ptr(), ptr::null(), style, 0, 0, 0, 0, h, ptr::null_mut(), inst, ptr::null());
     put(list, LVM_SETEXTENDEDLISTVIEWSTYLE, 0, (LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER) as isize);
     let mut fi: SHFILEINFOW = std::mem::zeroed();
@@ -52,10 +55,18 @@ pub(super) unsafe fn create(h: HWND) {
     }
     crate::ui::style_list(list);
     LIST.set(list);
-    let edit = CreateWindowExW(0, w("EDIT").as_ptr(), ptr::null(), WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL as u32, 0, 0, 0, 0, h, EDIT_ID as _, inst, ptr::null());
-    EDIT.set(edit);
-    style_edit(edit);
-    SetWindowSubclass(edit, Some(edit_sub), 1, 0);
+    // Embedded views use the browser's address/search field.
+    if GetWindowLongW(h, GWL_STYLE) as u32 & WS_CHILD == 0 {
+        let edit = CreateWindowExW(0, w("EDIT").as_ptr(), ptr::null(), WS_CHILD | WS_TABSTOP | ES_AUTOHSCROLL as u32, 0, 0, 0, 0, h, EDIT_ID as _, inst, ptr::null());
+        EDIT.set(edit);
+        style_edit(edit);
+        SetWindowSubclass(edit, Some(edit_sub), 1, 0);
+        ShowWindow(edit, SW_SHOWNA);
+    }
+    // Size and theme the child windows while hidden. Never show the native
+    // white list before its custom colours and owner-data callbacks are ready.
+    layout(h);
+    ShowWindow(list, SW_SHOWNA);
     reload(h);
 }
 
@@ -81,7 +92,7 @@ pub(super) unsafe fn reload(h: HWND) {
 pub(super) unsafe fn invalidate_header(h: HWND) {
     let mut cr: RECT = std::mem::zeroed();
     GetClientRect(h, &mut cr);
-    let head = rc(0, 0, cr.right, crate::ui::sc(HEAD_H));
+    let head = rc(0, 0, cr.right, crate::ui::sc(super::paint::header_height()));
     InvalidateRect(h, &head, 0);
 }
 
@@ -102,21 +113,38 @@ pub(super) unsafe fn apply(h: HWND) {
     none.stateMask = LVIS_SELECTED | LVIS_FOCUSED;
     put(lst, LVM_SETITEMSTATE, usize::MAX, &none as *const _ as isize); // rows moved: nothing stays selected
     put(lst, LVM_SETITEMCOUNT, n, 0);
+    if visible() { crate::ui::status_dirty(GetParent(h)); super::embedded::refresh_bar(); }
     InvalidateRect(lst, ptr::null(), 0);
     InvalidateRect(h, ptr::null(), 0);
 }
 
 /// The search box: borderless, in the window's font and colours, with a hint while empty.
 pub(super) unsafe fn style_edit(edit: HWND) {
-    SendMessageW(edit, WM_SETFONT, crate::ui::font(14, 400, crate::ui::ui_face()) as usize, 1);
-    let hint = w(t!("Поиск в корзине", "Search the Recycle Bin", ja: "ごみ箱を検索", pt: "Pesquisar na Lixeira", zh: "搜索回收站", es: "Buscar en la Papelera de reciclaje", de: "Papierkorb durchsuchen", fr: "Rechercher dans la Corbeille", tr: "Geri Dönüşüm Kutusu'nda ara", tw: "搜尋資源回收筒", uk: "Пошук у Кошику"));
-    SendMessageW(edit, 0x1501, 1, hint.as_ptr() as isize); // EM_SETCUEBANNER, shown while focused too
-    let old = EDIT_BRUSH.replace(0);
+    let px = if crate::ui::look::COMPACT { crate::ui::look::FONT } else { 14 };
+    let face = crate::ui::font(px, 400, crate::ui::ui_face());
+    SendMessageW(edit, WM_SETFONT, face as usize, 1);
+    let old = EDIT_FONT.replace(face);
     if old != 0 { DeleteObject(old as _); }
+    if crate::ui::look::COMPACT {
+        SendMessageW(edit, 0x00D3, 3, 0); // EM_SETMARGINS: layout supplies the padding
+    } else {
+        SendMessageW(edit, 0x1501, 1, w(search_hint()).as_ptr() as isize);
+    }
+}
+
+pub(crate) fn search_hint() -> &'static str {
+    t!("Поиск в корзине", "Search the Recycle Bin", ja: "ごみ箱を検索", pt: "Pesquisar na Lixeira", zh: "搜索回收站", es: "Buscar en la Papelera de reciclaje", de: "Papierkorb durchsuchen", fr: "Rechercher dans la Corbeille", tr: "Geri Dönüşüm Kutusu'nda ara", tw: "搜尋資源回收筒", uk: "Пошук у Кошику")
 }
 
 /// Esc clears the search, Down / Enter go to the list.
 unsafe extern "system" fn edit_sub(h: HWND, m: u32, wp: WPARAM, lp: LPARAM, _id: usize, _data: usize) -> LRESULT {
+    if crate::ui::look::COMPACT && m == WM_PAINT {
+        if GetWindowTextLengthW(h) == 0 {
+            crate::ui::paint_hint(h, search_hint());
+            return 0;
+        }
+        if crate::ui::paint_edit_selection(h) { return 0; }
+    }
     if m == WM_KEYDOWN {
         match wp as u32 {
             0x1B => { SetWindowTextW(h, w("").as_ptr()); return 0; }
@@ -125,7 +153,11 @@ unsafe extern "system" fn edit_sub(h: HWND, m: u32, wp: WPARAM, lp: LPARAM, _id:
         }
     }
     if m == WM_CHAR && (wp == 0x1B || wp == 0x0D) { return 0; } // no beep
-    DefSubclassProc(h, m, wp, lp)
+    let result = DefSubclassProc(h, m, wp, lp);
+    if crate::ui::look::COMPACT && GetFocus() == h && crate::ui::selection_changed(m, wp) {
+        RedrawWindow(h, ptr::null(), ptr::null_mut(), RDW_INVALIDATE | RDW_UPDATENOW);
+    }
+    result
 }
 
 pub(super) fn selected() -> Vec<usize> {
@@ -139,7 +171,7 @@ pub(super) fn selected() -> Vec<usize> {
 }
 
 pub(super) fn ask(h: HWND, text: &str) -> bool {
-    unsafe { MessageBoxW(h, w(text).as_ptr(), w(title()).as_ptr(), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES }
+    unsafe { crate::ui::confirm::ask(h, title(), text) }
 }
 
 /// Runs `op` on the items at `idx`; the ones that failed are named in one message. The ones that succeeded leave the
@@ -182,7 +214,7 @@ pub(super) unsafe fn command(h: HWND, id: usize) {
         EMPTY => {
             let all: Vec<usize> = (0..ALL.with_borrow(|v| v.len())).collect(); // the whole bin, whatever the search shows
             if !all.is_empty() && ask(h, &tf!("Очистить корзину ({})? Это нельзя отменить.", "Empty the Recycle Bin ({} item(s))? This cannot be undone.", ja: "ごみ箱を空にしますか ({} 個)? 元に戻せません。", pt: "Esvaziar a Lixeira ({} item(ns))? Isso não pode ser desfeito.", zh: "清空回收站（{} 个项目）？此操作无法撤消。", es: "¿Vaciar la Papelera de reciclaje ({} elemento(s))? No se puede deshacer.", de: "Papierkorb leeren ({} Elemente)? Das kann nicht rückgängig gemacht werden.", fr: "Vider la Corbeille ({} élément(s)) ? Cette action est irréversible.", tr: "Geri Dönüşüm Kutusu boşaltılsın mı ({} öğe)? Bu işlem geri alınamaz.", tw: "確定要清理資源回收筒（{} 個項目）嗎？此動作無法復原。", uk: "Очистити Кошик ({})? Цю дію неможливо скасувати.", all.len())) {
-                if SHEmptyRecycleBinW(h, ptr::null(), SHERB_NOCONFIRMATION) >= 0 {
+                if SHEmptyRecycleBinW(h, ptr::null(), SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND) >= 0 {
                     ALL.with_borrow_mut(|v| v.clear());
                     drop_big_icon();
                     apply(h);
@@ -198,12 +230,13 @@ pub(super) unsafe fn command(h: HWND, id: usize) {
 pub(super) unsafe fn layout(h: HWND) {
     let mut r: RECT = std::mem::zeroed();
     GetClientRect(h, &mut r);
-    let (pad, top) = (crate::ui::sc(12), crate::ui::sc(HEAD_H));
+    let (pad, top) = (if EDIT.get().is_null() { 0 } else { crate::ui::sc(12) }, crate::ui::sc(super::paint::header_height()));
     let list = LIST.get();
     MoveWindow(list, pad, top, (r.right - 2 * pad).max(0), (r.bottom - top - pad).max(0), 1);
     crate::ui::fit_columns(list);
+    if EDIT.get().is_null() { InvalidateRect(h, ptr::null(), 0); return; }
     let sr = search_rect(h);
-    let eh = crate::ui::sc(20);
+    let eh = crate::ui::sc(if crate::ui::look::COMPACT { 18 } else { 20 });
     MoveWindow(EDIT.get(), sr.left + crate::ui::sc(42), (sr.top + sr.bottom - eh) / 2, (sr.right - sr.left - crate::ui::sc(56)).max(0), eh, 1);
     InvalidateRect(h, ptr::null(), 0);
 }

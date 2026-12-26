@@ -52,6 +52,10 @@ pub(crate) fn apply() -> bool {
     })
 }
 
+pub(super) fn use_preview_monitor(rect: [i32; 4]) {
+    MON.set(rect);
+}
+
 /// Stores the chosen monitor (its GDI name, "" = primary), reads it back and tells the bar to place itself again.
 pub(crate) fn set_chosen(dev: &str) {
     let _ = if dev.is_empty() { std::fs::remove_file(file()) } else { std::fs::write(file(), dev) };

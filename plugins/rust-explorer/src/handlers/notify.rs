@@ -108,6 +108,7 @@ pub(crate) unsafe fn on_notify(h: HWND, lp: LPARAM) -> LRESULT {
             LVN_ITEMACTIVATE => {
                 let a = &*(lp as *const NMITEMACTIVATE);
                 // single-click mode: Ctrl / Shift clicks (2 | 4) only extend the selection
+                if !desk() && (ui::preferences::action_column() || menus::quicknav::enabled()) && GetKeyState(13) >= 0 { return 0; }
                 if !desk() && a.uKeyFlags & 6 != 0 && single_click() { return 0; }
                 let i = a.iItem;
                 let hit = ST.with_borrow(|st| usize::try_from(i).ok().and_then(|i| st.rows.get(i)).filter(|r| !r.hdr).map(|r| (st.dir.join(&r.name), r.dir)));
@@ -116,12 +117,24 @@ pub(crate) unsafe fn on_notify(h: HWND, lp: LPARAM) -> LRESULT {
             NM_CLICK | NM_DBLCLK if nm.hwndFrom == list && !desk() => {
                 let a = &*(lp as *const NMITEMACTIVATE);
                 if a.iItem >= 0 {
+                    if nm.code == NM_CLICK && a.uKeyFlags & 7 == 0
+                        && GetKeyState(0x10) >= 0 && GetKeyState(0x11) >= 0 && GetKeyState(0x12) >= 0
+                        && put(list, LVM_GETITEMSTATE, a.iItem as usize, LVIS_SELECTED as isize) != 0
+                    {
+                        if menus::quicknav::hold::resume(h,list,a.iItem as usize) { return 1; }
+                        if menus::quicknav::enabled() || ui::preferences::action_column() {
+                            if !menus::quicknav::enabled() || !menus::quicknav::start(h, list, a.iItem as usize) {
+                                menus::column::click(h, list, a.iItem as usize);
+                            }
+                            return 1;
+                        }
+                    }
                     // a click on a date heading folds or unfolds its group (details view; the icon view's groups do this themselves)
                     if nm.code == NM_CLICK {
                         let b = ST.with_borrow(|st| usize::try_from(a.iItem).ok().and_then(|i| st.rows.get(i)).filter(|r| r.hdr).map(|r| r.grp as usize));
                         if let Some(b) = b { toggle_collapse(h, b); return 1; }
                     }
-                } else if (nm.code == NM_CLICK) == single_click() {
+                } else if !(ui::preferences::action_column() || menus::quicknav::enabled()) && (nm.code == NM_CLICK) == single_click() {
                     // a double click on empty space (a single one in single-click mode) goes up one folder, like QTTabBar (#139)
                     PostMessageW(h, WM_NAV, 4, 0);
                 }
@@ -150,6 +163,7 @@ pub(crate) unsafe fn on_notify(h: HWND, lp: LPARAM) -> LRESULT {
             }
             LVN_BEGINDRAG => {
                 let (_, _, paths) = selected();
+                let from_archive = in_zip();
                 let paths = match real_paths(&paths) { Ok(p) => p, Err(e) => { warn(h, &e); return 0; } }; // out of a zip: real files first
                 drag_log(&format!("BEGINDRAG desk={} selected={}", desk(), paths.len()));
                 if desk() && paths.is_empty() { // only the Recycle Bin: no file for OLE (#261)
@@ -165,13 +179,13 @@ pub(crate) unsafe fn on_notify(h: HWND, lp: LPARAM) -> LRESULT {
                         desk::drag_preview_begin(list);
                     }
                     // Desktop drags draw their own snapped target preview; the OLE drag gets no separate floating image.
-                    let r = if is_desk { sh::drag(h, std::ptr::null_mut(), &paths) } else { sh::drag(h, list as _, &paths) };
+                    let r = if is_desk { sh::drag(h, std::ptr::null_mut(), &paths) } else if from_archive { sh::drag_copy(h, list as _, &paths) } else { sh::drag(h, list as _, &paths) };
                     drag_log(&format!("drag finished: {r:?}"));
                     if desk() { desk::forget_if_cancelled(); }
                     // dropped on the desktop itself: the icons were moved (or went into a folder icon), no reload needed
                     let handled = is_desk && desk::drag_end(h, list);
                     drag_log(&format!("moved on the desktop: {handled}"));
-                    if !handled { reload(h); }
+                    if !handled && !from_archive { reload(h); }
                 }
             }
             LVN_KEYDOWN => {
@@ -254,7 +268,7 @@ unsafe fn list_menu(h: HWND, i: isize, at: POINT) {
             menu::item(menu, 1, "\u{E838}", t!("Открыть", "Open", ja: "開く", pt: "Abrir", zh: "打开", es: "Abrir", de: "Öffnen", fr: "Ouvrir", tr: "Aç", tw: "開啟", ko: "열기", uk: "Відкрити"), false);
             menu::item(menu, 3, "\u{E8A7}", open_tab_label(), false);
             menu::item(menu, 2, "\u{E946}", t!("Свойства", "Properties", ja: "プロパティ", pt: "Propriedades", zh: "属性", es: "Propiedades", de: "Eigenschaften", fr: "Propriétés", tr: "Özellikler", tw: "內容", uk: "Властивості"), false);
-            match menu::track(h, menu) { 1 => load(h, drive), 3 => tab_open(drive), 2 => properties(&drive), _ => {} }
+            match menu::track_at(h, menu, Some(at)) { 1 => load(h, drive), 3 => tab_open(drive), 2 => properties(h, &drive), _ => {} }
         } else { bg_menu(h, Some(at)); }
         return;
     }

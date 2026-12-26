@@ -1,9 +1,11 @@
 #![allow(unsafe_op_in_unsafe_fn)]
-//! A Windows 11 style file-operation dialog for background jobs (copy, move, delete, packing, unpacking). It reads
+//! A file-operation progress view for background jobs (copy, move, delete, packing, unpacking). It reads
 //! `jobs::progress()` on a timer, shows the percentage, progress bar, speed, remaining time and current file, and has
-//! Pause / Resume and Cancel buttons. It sits in the taskbar like any top-level window, opens above the foreground
+//! Pause / Resume and Cancel buttons. Avalon hosts ordinary native copies inside the initiating pane. It sits in the taskbar like any top-level window, opens above the foreground
 //! window (new operations stack in order) and closes itself shortly after the job completes.
 use super::*;
+mod inline;
+pub(crate) use inline::{active, tab_rect, draw_tab, toggle_tab, fit_tab, dismiss_tab};
 mod panel;
 use panel::{Action, Panel};
 mod paint;
@@ -42,6 +44,7 @@ struct Snap {
     done: bool,
     failed: bool,
     cancelled: bool,
+    reconnecting: bool,
     paused: bool,
     speed: u64,
     eta: Option<u64>,
@@ -68,8 +71,10 @@ unsafe fn bring_to_front(h: HWND) {
 }
 
 /// Show the dialog for a new job. Resets the completed state and brings the window to the front.
-pub(super) unsafe fn show(what: &str) -> bool {
-    let old_snap = SNAP.replace(Some(Snap { what: what.to_string(), current: String::new(), files: 0, total_files: 0, bytes: 0, total_bytes: 0, pct: 0, done: false, failed: false, cancelled: false, paused: false, speed: 0, eta: None, panel: None }));
+pub(super) unsafe fn show(what: &str, parent: HWND) -> bool {
+    let previous = WINDOW.load(Ordering::Relaxed) as HWND;
+    if !previous.is_null() && GetParent(previous) != parent { DestroyWindow(previous); }
+    let old_snap = SNAP.replace(Some(Snap { what: what.to_string(), current: String::new(), files: 0, total_files: 0, bytes: 0, total_bytes: 0, pct: 0, done: false, failed: false, cancelled: false, paused: false, reconnecting: false, speed: 0, eta: None, panel: None }));
     HOVER.set(Action::None);
     DONE_AT.set(None);
     let old = WINDOW.load(Ordering::Relaxed) as HWND;
@@ -77,8 +82,7 @@ pub(super) unsafe fn show(what: &str) -> bool {
         SetTimer(old, TIMER, 120, None);
         if old_snap.is_some_and(|s| s.panel.is_some()) { panel::resize(old, false); }
         SetWindowTextW(old, w(what).as_ptr());
-        ShowWindow(old, SW_SHOW);
-        bring_to_front(old);
+        if parent.is_null() { ShowWindow(old, SW_SHOW); bring_to_front(old); } else { inline::dirty(); }
         InvalidateRect(old, ptr::null(), 0);
         return true; // the timer keeps running during the completed state
     }
@@ -94,14 +98,16 @@ pub(super) unsafe fn show(what: &str) -> bool {
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &mut rc as *mut _ as _, 0);
     let (x, y) = ((rc.right - rc.left - ww) / 2 + rc.left, (rc.bottom - rc.top - wh) / 2 + rc.top);
     // WS_EX_APPWINDOW (not a tool window): the dialog gets its own taskbar button while the operation runs
-    let hw = CreateWindowExW(WS_EX_APPWINDOW, cls.as_ptr(), w(what).as_ptr(),
-        WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU, x, y, ww, wh, 0 as _, 0 as _, inst, ptr::null());
+    let (ex, style) = if parent.is_null() { (WS_EX_APPWINDOW, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU) }
+        else { (0, WS_CHILD | WS_CLIPSIBLINGS) };
+    let hw = CreateWindowExW(ex, cls.as_ptr(), w(what).as_ptr(),
+        style, x, y, ww, wh, parent, 0 as _, inst, ptr::null());
     if hw.is_null() { return false; }
     WINDOW.store(hw as isize, Ordering::Relaxed);
-    ui::dark_title(hw);
+    if parent.is_null() { ui::dark_title(hw); }
     if SetTimer(hw, TIMER, 120, None) == 0 { DestroyWindow(hw); return false; }
-    ShowWindow(hw, SW_SHOW);
-    bring_to_front(hw);
+    if parent.is_null() { ShowWindow(hw, SW_SHOW); bring_to_front(hw); }
+    else { inline::dirty(); }
     true
 }
 
@@ -148,19 +154,20 @@ unsafe fn tick(hw: HWND) -> bool {
         let mut panel = if panel_changed { s.notice.map(Panel::new) } else { previous };
         let checked = panel.as_mut().is_some_and(Panel::poll_close);
         let changed = SNAP.with_borrow(|old| old.as_ref().is_none_or(|o| {
-            o.pct != s.pct || o.files != s.files || o.bytes != s.bytes || o.done || o.paused != s.paused
+            o.pct != s.pct || o.files != s.files || o.bytes != s.bytes || o.done || o.paused != s.paused || o.reconnecting != s.reconnecting
                 || o.eta != s.eta || o.speed != s.speed || o.current != s.current
         }));
         SNAP.replace(Some(Snap {
             what: s.what, current: s.current, files: s.files, total_files: s.total_files, bytes: s.bytes, total_bytes: s.total_bytes,
-            pct: s.pct, done: false, failed: false, cancelled: false, paused: s.paused, speed: s.speed, eta: s.eta,
+            pct: s.pct, done: false, failed: false, cancelled: false, paused: s.paused, reconnecting: s.reconnecting, speed: s.speed, eta: s.eta,
             panel,
         }));
         if panel_changed { HOVER.set(Action::None); }
-        if resize { panel::resize(hw, expanded); }
+        if resize && !GetParent(hw).is_null() { inline::reveal(hw); }
+        else if resize { panel::resize(hw, expanded); }
         changed || panel_changed || checked
     } else {
-        if previous.is_some() { panel::resize(hw, false); }
+        if previous.is_some() && GetParent(hw).is_null() { panel::resize(hw, false); }
         let mut changed = false;
         let cancelled = jobs::last_cancelled();
         let last = jobs::finished();
@@ -199,6 +206,7 @@ unsafe fn tick(hw: HWND) -> bool {
 unsafe fn refresh(hw: HWND) {
     if tick(hw) {
         InvalidateRect(hw, ptr::null(), 0);
+        if !GetParent(hw).is_null() { inline::dirty(); }
     }
     if SNAP.with_borrow(|s| s.as_ref().is_some_and(|s| s.done)) {
         let since = match DONE_AT.get() {
@@ -222,6 +230,9 @@ unsafe fn refresh(hw: HWND) {
 unsafe extern "system" fn proc(hw: HWND, msg: u32, wp: usize, lp: isize) -> LRESULT {
     let (x, y) = ((lp & 0xFFFF) as i16 as i32, ((lp >> 16) & 0xFFFF) as i16 as i32);
     match msg {
+        WM_MOUSEACTIVATE if !GetParent(hw).is_null() => MA_NOACTIVATE as isize,
+        WM_KEYDOWN if !GetParent(hw).is_null() && wp == 27 => { dismiss_tab(); 0 }
+        WM_KEYDOWN if !GetParent(hw).is_null() && wp == 32 => { jobs::toggle_pause(); 0 }
         WM_PAINT => { paint(hw); 0 },
         WM_ERASEBKGND => 1,
         WM_TIMER | WM_JOB_ENDED => { refresh(hw); 0 },
@@ -274,8 +285,10 @@ unsafe extern "system" fn proc(hw: HWND, msg: u32, wp: usize, lp: isize) -> LRES
             0
         }
         WM_DESTROY => {
+            if GetFocus() == hw && !GetParent(hw).is_null() { dismiss_tab(); }
             KillTimer(hw, TIMER);
             WINDOW.store(0, Ordering::Relaxed);
+            if !GetParent(hw).is_null() { inline::dirty(); }
             SNAP.replace(None);
             DONE_AT.set(None);
             0

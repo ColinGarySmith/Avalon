@@ -4,9 +4,11 @@ use super::nav_pins::NAV;
 
 /// Moves only `nav` and the file list views atomically (used during sidebar drag without repainting `chrome`).
 pub(crate) unsafe fn layout_nav_and_list(cw: i32, ch: i32) {
-    let (active_list, main_list, glist) = ST.with(|c| c.try_borrow().map_or((ptr::null_mut(), ptr::null_mut(), ptr::null_mut()), |s| (s.list, s.main_list, s.glist)));
+    let cw = crate::panes::width(cw);
+    let (mut active_list, main_list, glist) = ST.with(|c| c.try_borrow().map_or((ptr::null_mut(), ptr::null_mut(), ptr::null_mut()), |s| (s.list, s.main_list, s.glist)));
+    if crate::recycle::visible() { active_list = ptr::null_mut(); }
     let nav = NAVWND.get() as HWND;
-    let (top, status) = (sc(CHROME_H), sc(STATUS_H));
+    let (top, status) = (sc(CHROME_H) + crate::copy_conflicts::height(), sc(STATUS_H));
     let (mut nc_w, mut rest, mut old_client_w) = (0, 0, 0);
     if !main_list.is_null() {
         let mut wr: RECT = std::mem::zeroed();
@@ -62,6 +64,7 @@ pub(crate) unsafe fn layout_nav_and_list(cw: i32, ch: i32) {
         if !main_list.is_null() { MoveWindow(main_list, lx, top, new_list_w, h, 1); }
         if !glist.is_null() { MoveWindow(glist, lx, top, new_list_w, h, 1); }
     }
+    crate::recycle::fit(lx, top, new_list_w, h);
     if !main_list.is_null() && new_client_w >= old_client_w { fit_browser_columns_w(main_list, new_client_w); }
     if live {
         if !active_list.is_null() {
@@ -85,8 +88,10 @@ pub(crate) unsafe fn relayout_pane(h: HWND) {
 /// Chrome on top, the pane on the left (hidden when the window is narrow), the list takes the rest.
 pub unsafe fn layout_children(cw: i32, ch: i32) {
     let chrome = ST.with(|c| c.try_borrow().map_or(ptr::null_mut(), |s| s.tab));
-    MoveWindow(chrome, 0, 0, cw, sc(CHROME_H), 1);
+    MoveWindow(chrome, 0, 0, crate::panes::width(cw), sc(CHROME_H), 1);
+    crate::panes::position(cw, ch);
     layout_nav_and_list(cw, ch);
+    if !chrome.is_null() { crate::progress::fit_tab(GetParent(chrome)); crate::copy_conflicts::fit(GetParent(chrome)); }
 }
 
 /// The pane's scroll offset after moving by `by` px: never past the first or the last item.
@@ -97,7 +102,7 @@ pub(crate) fn nav_clamp(cur: i32, by: i32, content: i32, view: i32) -> i32 {
 pub(crate) unsafe fn nav_scroll(hwnd: HWND, by: i32) {
     let mut cr: RECT = std::mem::zeroed();
     GetClientRect(hwnd, &mut cr);
-    let content = NAV.with_borrow(|n| n.iter().map(nav_h).sum::<i32>()) + sc(16);
+    let content = NAV.with_borrow(|n| n.iter().enumerate().map(|(i, it)| nav_h(i, it)).sum::<i32>()) + sc(16);
     let s = nav_clamp(NAVSCROLL.get(), by, content, cr.bottom);
     if NAVSCROLL.replace(s) != s { InvalidateRect(hwnd, ptr::null(), 0); }
 }
@@ -107,7 +112,7 @@ pub(crate) fn nav_hit(y: i32) -> Option<usize> {
     let mut top = sc(8) - NAVSCROLL.get();
     NAV.with_borrow(|n| {
         for (i, it) in n.iter().enumerate() {
-            let hgt = nav_h(it);
+            let hgt = nav_h(i, it);
             if y >= top && y < top + hgt { return (!it.path.as_os_str().is_empty()).then_some(i); }
             top += hgt;
         }

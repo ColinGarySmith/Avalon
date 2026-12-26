@@ -1,6 +1,6 @@
 //! rust-explorer: icon group headers, loading folder rows, and row-diff tests.
 
-use super::rows::{changed_at, maybe_auto_calc_folder_sizes, rows_of};
+use super::rows::{changed_at, maybe_auto_calc_folder_sizes};
 use super::select::list_view;
 use super::{bucket_name, group_on, insert_headers};
 use crate::*;
@@ -113,16 +113,39 @@ unsafe fn insert_icon_groups(list: HWND, specs: &[(String, i32)], present: [bool
 pub(crate) fn load(h: HWND, dir: PathBuf) {
     let moved = ST.with_borrow(|st| st.dir != dir);
     if moved { wm::NETWORK_NAV.bump(); }
+    if moved && !desk() && !NAV.load(Relaxed) && ST.with_borrow(|s| s.tabs.get(s.active).is_some_and(|t| t.dir == s.dir)) {
+        navigate::tabs::save_tab_view();
+    }
+    if !desk() && dir == Path::new(BIN) {
+        clear_search_live();
+        ui::set_search(None);
+        ui::set_asking(false);
+        ui::place_edit(ST.with_borrow(|st| st.tab));
+        load_rows(h, dir, None, Vec::new());
+        return;
+    }
     let seen = changed_at(&dir); // taken before reading, so a change in between is not missed
     let sort = (SORT_COL.load(Relaxed), SORT_ASC.load(Relaxed));
     let set_sort = |(col, asc)| { SORT_COL.store(col, Relaxed); SORT_ASC.store(asc, Relaxed); };
     if !desk() {
         set_sort(folders::sort_of(&dir)); // each folder has its own
+    }
+    let mut failure = None;
+    let Some(rows) = super::rows::read_rows(&dir, &mut failure) else {
+        set_sort(sort);
+        if moved && !desk() {
+            if let Some(error) = failure {
+                let message = format!("{}\n\n{}", dir.display(), error);
+                unsafe { MessageBoxW(h, w(&message).as_ptr(), w(t!("Расположение недоступно", "Location is not available")).as_ptr(), MB_OK | MB_ICONERROR); }
+            }
+        }
+        return;
+    };
+    if !desk() {
         clear_search_live();
-        ui::set_search(None); // a folder again: the pill shows its path, and rows group again
+        ui::set_search(None);
         ui::place_edit(ST.with_borrow(|st| st.tab));
     }
-    let Some(rows) = rows_of(&dir) else { set_sort(sort); return };
     if moved && !desk() { folders::visited(&dir); }
     load_rows(h, dir, seen, rows);
 }
@@ -132,14 +155,14 @@ pub(super) fn load_rows(h: HWND, dir: PathBuf, seen: Option<std::time::SystemTim
     sync_group_state(); // the icon list's own folds are about to be rebuilt or hidden
     let (same, thumbs, prev_collapsed, old_active) = ST.with_borrow(|st| (st.dir == dir, st.thumbs, st.collapsed, st.list));
     let collapsed = if same { prev_collapsed } else { 0 };
-    let grouped = group_on(&dir);
+    let grouped = dir != Path::new(BIN) && group_on(&dir);
     let grouped_icons = thumbs && grouped;
     let mut hidden: [Vec<Row>; 8] = std::array::from_fn(|_| Vec::new());
     if grouped && !grouped_icons { hidden = insert_headers(&mut rows, collapsed); }
     SEEN_CHANGE.set(seen);
     if !desk() { before_load(same); }
     ABSORB_POLLS.set(0);
-    if !desk() { unsafe { SetWindowTextW(h, w(&address_text(&dir)).as_ptr()) }; }
+    if !desk() && !panes::right_only() { unsafe { SetWindowTextW(h, w(&address_text(&dir)).as_ptr()) }; }
     // before the rows change: anything below may repaint the list, and a picture asked for then under the old
     // listing's number was dropped on arrival while its row stayed "asked", blank until Refresh
     reset_thumbs();
@@ -149,22 +172,26 @@ pub(super) fn load_rows(h: HWND, dir: PathBuf, seen: Option<std::time::SystemTim
         st.dir = dir.clone(); st.rows = rows; st.hidden = hidden; st.collapsed = collapsed;
         st.grouped_icons = grouped_icons;
         st.list = if grouped_icons { st.glist } else { st.main_list };
-        if !NAV.load(Relaxed) { st.hist.visit(dir.clone()); }
+
         (st.list, st.main_list, st.glist, st.tab, st.edit, st.active, st.rows.len())
     });
     if !desk() {
         unsafe {
-            if grouped_icons { ShowWindow(main_list, SW_HIDE); ShowWindow(glist, SW_SHOW); }
+            let in_bin = dir == Path::new(BIN);
+            if in_bin { ShowWindow(main_list, SW_HIDE); ShowWindow(glist, SW_HIDE); }
+            else if grouped_icons { ShowWindow(main_list, SW_HIDE); ShowWindow(glist, SW_SHOW); }
             else { ShowWindow(glist, SW_HIDE); ShowWindow(main_list, SW_SHOW); }
-            if old_active != list && GetFocus() == old_active { SetFocus(list); }
+            recycle::display(h, in_bin);
+            if !in_bin && old_active != list && GetFocus() == old_active { SetFocus(list); }
             let mut cr: RECT = std::mem::zeroed();
             GetClientRect(h, &mut cr);
             ui::layout_children(cr.right, cr.bottom);
+            if in_bin { recycle::focus_list(); }
         }
     }
     unsafe { SetWindowTextW(edit, w(&address_text(&dir)).as_ptr()) };
     shellwin::navigated(&dir);
-    if !desk() { list_view(list, this_pc(&dir)); unsafe { ui::measure_columns(main_list, same) }; ui::place_edit(tab); }
+    if !desk() && dir != Path::new(BIN) { list_view(list, this_pc(&dir)); unsafe { ui::measure_columns(main_list, same) }; ui::place_edit(tab); }
     tab_text(tab, active, &label(&dir), false);
     ui::nav_dirty(); // the pane highlights where we are
     if desk() {
@@ -182,6 +209,7 @@ pub(super) fn load_rows(h: HWND, dir: PathBuf, seen: Option<std::time::SystemTim
         put(list, LVM_SETITEMCOUNT, n, 0);
     }
     unsafe { InvalidateRect(list, ptr::null(), 0) }; // one full repaint: no row of the folder or tab we left stays on screen
+    if dir == Path::new(BIN) { return; }
     if let Some(child) = (!desk()).then(|| came_from(&from, &dir)).flatten() {
         select_row(&child);
     }

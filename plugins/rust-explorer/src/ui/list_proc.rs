@@ -20,6 +20,34 @@ pub(crate) unsafe fn redraw_row(list: HWND, i: isize) {
 /// Column header, drawn by hand: bar colour, white / dim title, a sort arrow on the sorted column. The header reports its
 /// custom draw to its parent, the list, so the hook sits on the list.
 pub(crate) unsafe extern "system" fn list_sub(h: HWND, m: u32, wp: WPARAM, lp: LPARAM, _id: usize, _data: usize) -> LRESULT {
+    if m == super::scrollbar::AFTER_TRACK {
+        super::scrollbar::repaint(h, m, wp);
+        return 0;
+    }
+    if look::COMPACT && !desk() && matches!(m, WM_VSCROLL | WM_HSCROLL) && wp as u16 == SB_THUMBTRACK as u16 {
+        PostMessageW(h, super::scrollbar::AFTER_TRACK, 0, 0);
+    }
+    if (crate::menus::quicknav::enabled() || crate::menus::quicknav::hold::temporary(h))
+        && crate::menus::quicknav::hold::root(h,m,wp,lp) { return 0; }
+    if crate::menus::quicknav::enabled() {
+        if crate::menus::quicknav::trail::root(h,m,wp,lp) { return 0; }
+        if crate::menus::quicknav::hover::root(h,m,wp,lp) { return 0; }
+        let child = GetDlgItem(h, crate::menus::quicknav::ID);
+        if !child.is_null() {
+            if m == WM_NOTIFY && lp != 0 {
+                let header = &*(lp as *const NMHDR);
+                if header.code == TTN_SHOW { return 1; } // the native label spans the covered columns
+            }
+            if m == WM_SIZE { crate::menus::quicknav::resize(child); }
+            if matches!(m, WM_SHOWWINDOW | WM_LBUTTONDOWN | WM_RBUTTONDOWN)
+                || m==LVM_SETITEMCOUNT && !crate::menus::quicknav::transfer::same_root(child) { DestroyWindow(child); }
+        }
+    }
+    if matches!(m, WM_SIZE | WM_SHOWWINDOW | LVM_SETITEMCOUNT | WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_VSCROLL | WM_HSCROLL) {
+        let panel = GetDlgItem(h, crate::menus::column::PANEL_ID);
+        if !panel.is_null() { DestroyWindow(panel); }
+    }
+    if m == WM_LBUTTONDBLCLK && (preferences::action_column() || crate::menus::quicknav::enabled()) && !desk() { return 0; }
     if m == WM_PAINT && viewmode::small() { crate::listing::small_columns(h); } // a new size reset them some messages ago
     if matches!(m, LVM_SETITEMCOUNT | WM_NCHITTEST) && ST.with(|c| c.try_borrow().is_ok_and(|s| s.main_list == h || s.glist == h)) {
         if m == LVM_SETITEMCOUNT && marquee_active(h) { finish_margin_drag(h, true, None); }
@@ -63,6 +91,23 @@ pub(crate) unsafe extern "system" fn list_sub(h: HWND, m: u32, wp: WPARAM, lp: L
         SetBkColor(dc, pill());
         if BRUSH.get() == 0 { BRUSH.set(CreateSolidBrush(pill()) as isize); }
         return BRUSH.get();
+    }
+    if matches!(m, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_RBUTTONUP) && custom_rows(h) && !preferences::full_row_select() {
+        let pt = POINT { x: lp as i16 as i32, y: (lp >> 16) as i16 as i32 };
+        let mut cr: RECT = std::mem::zeroed();
+        GetClientRect(h, &mut cr);
+        if !point_on_row(h, cr, pt) {
+            match m {
+                WM_LBUTTONDOWN => start_margin_drag(h, pt),
+                WM_RBUTTONUP => {
+                    let mut at = pt;
+                    ClientToScreen(h, &mut at);
+                    bg_menu(GetParent(h), Some(at));
+                }
+                _ => {}
+            }
+            return 0;
+        }
     }
     if m == WM_LBUTTONDOWN || m == WM_LBUTTONDBLCLK || m == WM_LBUTTONUP {
         // grouped icon view: a date heading (chevron, name or the rest of its band) folds its group on one click
@@ -134,9 +179,24 @@ pub(crate) unsafe extern "system" fn list_sub(h: HWND, m: u32, wp: WPARAM, lp: L
             return match nm.dwDrawStage {
                 CDDS_PREPAINT => {
                     let b = CreateSolidBrush(pal().bg); // the bar behind the columns too
-                    FillRect(nm.hdc, &nm.rc, b);
+                    // Include the unused strip beyond the Size column on partial repaints.
+                    let mut bounds = nm.rc;
+                    if look::COMPACT { GetClientRect(hdr, &mut bounds); }
+                    FillRect(nm.hdc, &bounds, b);
                     DeleteObject(b);
-                    CDRF_NOTIFYITEMDRAW as isize
+                    if look::COMPACT { (CDRF_NOTIFYITEMDRAW | CDRF_NOTIFYPOSTPAINT) as isize }
+                    else { CDRF_NOTIFYITEMDRAW as isize }
+                }
+                CDDS_POSTPAINT if look::COMPACT => {
+                    let count = SendMessageW(hdr, HDM_GETITEMCOUNT, 0, 0);
+                    let mut last: RECT = std::mem::zeroed();
+                    let mut bounds: RECT = std::mem::zeroed();
+                    GetClientRect(hdr, &mut bounds);
+                    if count > 0 && SendMessageW(hdr, HDM_GETITEMRECT, (count - 1) as usize, &mut last as *mut _ as isize) != 0
+                        && last.right < bounds.right {
+                        fill(nm.hdc, rc(last.right, 0, bounds.right, bounds.bottom), pal().bg, 0);
+                    }
+                    CDRF_DODEFAULT as isize
                 }
                 CDDS_ITEMPREPAINT => {
                     let (dc, r, i) = (nm.hdc, nm.rc, nm.dwItemSpec);
@@ -153,17 +213,35 @@ pub(crate) unsafe extern "system" fn list_sub(h: HWND, m: u32, wp: WPARAM, lp: L
                     let drives = ST.with(|s| s.try_borrow().is_ok_and(|s| this_pc(&s.dir))) && !searching();
                     let sorted = !drives && SORT_COL.load(Relaxed) == i;
                     let arrow = if !sorted { "" } else if SORT_ASC.load(Relaxed) { "  \u{2191}" } else { "  \u{2193}" };
-                    let f = font(13, if sorted { 600 } else { 400 }, ui_face()) as HFONT;
+                    let f = if look::COMPACT { list_fonts().1 as HFONT }
+                        else { font(13, if sorted { 600 } else { 400 }, ui_face()) as HFONT };
                     let of = SelectObject(dc, f);
                     SetBkMode(dc, TRANSPARENT as i32);
-                    text(dc, &format!("{}{arrow}", wstr(buf.as_ptr())), rc(r.left + sc(10), r.top, r.right - sc(12), r.bottom), if sorted { pal().text } else { pal().dim }, DT_LEFT);
+                    let ink = if look::COMPACT { look::roles().heading } else if sorted { pal().text } else { pal().dim };
+                    text(dc, &format!("{}{arrow}", wstr(buf.as_ptr())), rc(r.left + sc(look::CELL_PAD), r.top, r.right - sc(8), r.bottom), ink, DT_LEFT);
                     SelectObject(dc, of);
-                    DeleteObject(f);
+                    if !look::COMPACT { DeleteObject(f); }
                     CDRF_SKIPDEFAULT as isize
                 }
                 _ => 0,
             };
         }
     }
-    DefSubclassProc(h, m, wp, lp)
+    // A buffered list/header repaint can blit across the overlaid cascade.
+    // Restore only the damaged strip, including after a Name header hover.
+    let mut dirty = RECT::default();
+    let overlay = if m == WM_PAINT && crate::menus::quicknav::enabled() && GetUpdateRect(h,&mut dirty,0)!=0 {
+        GetDlgItem(h,crate::menus::quicknav::ID)
+    } else { ptr::null_mut() };
+    let result = DefSubclassProc(h, m, wp, lp);
+    if !overlay.is_null() && IsWindow(overlay)!=0 {
+        MapWindowPoints(h,overlay,(&mut dirty as *mut RECT).cast(),2);
+        if dirty.right>0 { InvalidateRect(overlay,&dirty,0); }
+    }
+    if matches!(m, WM_NCPAINT | WM_PAINT | WM_PRINT | WM_VSCROLL | WM_HSCROLL | WM_MOUSEWHEEL
+        | WM_MOUSEHWHEEL | WM_NCMOUSEMOVE | WM_NCMOUSELEAVE | WM_NCLBUTTONDOWN | WM_CAPTURECHANGED
+        | WM_SIZE | WM_KEYDOWN | LVM_SCROLL | LVM_ENSUREVISIBLE) {
+        super::scrollbar::repaint(h, m, wp);
+    }
+    result
 }

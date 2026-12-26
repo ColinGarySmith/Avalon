@@ -1,12 +1,19 @@
-//! rust-explorer --bin: the Recycle Bin window. It reads the bin itself ($Recycle.Bin\<user SID>\$I* on every local drive)
+//! Embedded and standalone Recycle Bin. It reads the bin itself ($Recycle.Bin\<user SID>\$I* on every local drive)
 //! and restores / deletes by moving or removing the $R files, so it works without Explorer. It looks like the file
 //! manager: a painted header (bin icon, title, summary, search box, pill buttons) over a list whose rows are drawn by hand.
 #![allow(unsafe_op_in_unsafe_fn)] // Win32 calls throughout, as in main.rs
 
+mod embedded;
+pub(crate) use embedded::{bar_action, bar_enabled, bar_label, display, filter, filtering, first_frame, fit, focus_list, query, route_input, visible};
 mod paint;
+mod standalone;
 mod ui;
 mod window;
-
+// Sorting deleted items must never change the parent folder's column or direction.
+static BIN_SORT_COL: AtomicUsize = AtomicUsize::new(2);
+static BIN_SORT_ASC: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub(crate) use paint::{title, count};
+pub(crate) use ui::search_hint;
 pub use ui::run;
 use super::w;
 use winrust_common::t;
@@ -21,7 +28,6 @@ pub(super) const DELETE: usize = 102;
 pub(super) const RESTORE_ALL: usize = 103;
 pub(super) const EMPTY: usize = 104;
 pub(super) const BTNS: [usize; 4] = [RESTORE, DELETE, RESTORE_ALL, EMPTY];
-pub(super) const HEAD_H: i32 = 136;
 pub(super) const EDIT_ID: usize = 200;
 pub(super) const WM_MOUSELEAVE: u32 = 0x02A3;
 pub(super) const WM_BIN_LOADED: u32 = WM_APP + 50; // loader worker -> UI: wp = generation, lp = Box<Vec<Item>>
@@ -39,7 +45,7 @@ thread_local! {
     pub(super) static LOADING: Cell<bool> = const { Cell::new(false) }; // a scan is under way: show progress, grey the buttons
     pub(super) static QUERY: RefCell<String> = const { RefCell::new(String::new()) };
     pub(super) static EDIT: Cell<HWND> = const { Cell::new(ptr::null_mut()) };
-    pub(super) static EDIT_BRUSH: Cell<isize> = const { Cell::new(0) };
+    pub(super) static EDIT_FONT: Cell<isize> = const { Cell::new(0) };
     pub(super) static LIST: Cell<HWND> = const { Cell::new(ptr::null_mut()) };
     pub(super) static HOT: Cell<usize> = const { Cell::new(0) }; // header button under the pointer, 0: none
     pub(super) static FONTS: Cell<[isize; 4]> = const { Cell::new([0; 4]) }; // title, body, small, glyphs
