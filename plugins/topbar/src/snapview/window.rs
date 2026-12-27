@@ -49,7 +49,7 @@ thread_local! {
     pub(super) static DRAG: Cell<Option<(isize, u64)>> = const { Cell::new(None) };
     static DWELL: Cell<Dwell> = const { Cell::new(Dwell { on: None }) };
     /// what the preview shows now: the window it sits under and the rectangle
-    static SHOWN: Cell<Option<(isize, Rt)>> = const { Cell::new(None) };
+    static SHOWN: Cell<Option<(isize, Rt, bool)>> = const { Cell::new(None) };
 }
 
 /// The preview window, made once (per-monitor aware, click-through, never active, no taskbar button).
@@ -145,27 +145,30 @@ unsafe fn on_tick() {
 /// Shows the preview on `r` (physical pixels), just below window `w` in the z-order (topmost too when `w` is).
 pub(super) unsafe fn show_at(w: HWND, r: RECT) {
     let p = window();
-    if p.is_null() || SHOWN.get() == Some((w as isize, t(r))) {
-        return;
-    }
+    if p.is_null() { return; }
     let _pm = Pmv2::enter();
     let topmost = |h: HWND| GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0;
     let top = topmost(w);
-    // twice at most: one live run (not reproduced) left the preview below a topmost window without topmost itself
-    for _ in 0..2 {
-        if top != topmost(p) {
-            SetWindowPos(p, if top { HWND_TOPMOST } else { HWND_NOTOPMOST }, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-        }
-        SetWindowPos(p, w, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOACTIVATE);
-        if top == topmost(p) {
-            break;
+    let next = Some((w as isize, t(r), top));
+    if SHOWN.get() == next && GetWindow(w, GW_HWNDNEXT) == p { return; }
+    if top != topmost(p) {
+        let band = if top { HWND_TOPMOST } else { HWND_NOTOPMOST };
+        if SetWindowPos(p, band, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) == 0 {
+            return hide(p);
         }
     }
-    if IsWindowVisible(p) == 0 {
-        ShowWindow(p, SW_SHOWNOACTIVATE);
+    // Show and position together. Showing separately can raise the preview above the dragged window.
+    if SetWindowPos(p, w, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOACTIVATE | SWP_SHOWWINDOW) == 0 {
+        return hide(p);
+    }
+    // Showing a layered window can leave another topmost window between the two.
+    if GetWindow(w, GW_HWNDNEXT) != p
+        && SetWindowPos(p, w, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER) == 0
+    {
+        return hide(p);
     }
     InvalidateRect(p, null(), 0);
-    SHOWN.set(Some((w as isize, t(r))));
+    SHOWN.set(next);
 }
 
 /// The Windows accent colour (COLORREF), or a neutral grey when DWM has none.

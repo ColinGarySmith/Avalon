@@ -301,22 +301,26 @@ mod tests {
 
         impl Shot {
             /// A screen copy (BitBlt from the screen, physical pixels).
-            unsafe fn take(rect: RECT) -> Shot {
+            unsafe fn take(rect: RECT, device: &[u16]) -> Shot {
                 let _pm = Pmv2::enter();
                 let (w, h) = (rect.right - rect.left, rect.bottom - rect.top);
-                let sdc = GetDC(null_mut());
+                let sdc = CreateDCW(null(), device.as_ptr(), null(), null());
+                assert!(!sdc.is_null(), "could not open monitor capture device {:?}", t(rect));
                 let mdc = CreateCompatibleDC(sdc);
                 let bmp = CreateCompatibleBitmap(sdc, w, h);
                 let old = SelectObject(mdc, bmp as _);
-                BitBlt(mdc, 0, 0, w, h, sdc, rect.left, rect.top, SRCCOPY);
+                // The preview is layered. SRCCOPY alone can omit it from desktop captures.
+                windows_sys::Win32::Graphics::Dwm::DwmFlush();
+                let copied = BitBlt(mdc, 0, 0, w, h, sdc, 0, 0, SRCCOPY | CAPTUREBLT);
                 SelectObject(mdc, old);
                 let mut bi: BITMAPINFO = zeroed();
                 bi.bmiHeader = BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, biCompression: BI_RGB, ..zeroed() };
                 let mut px = vec![0u32; (w * h) as usize];
-                GetDIBits(mdc, bmp, 0, h as u32, px.as_mut_ptr() as *mut _, &mut bi, DIB_RGB_COLORS);
+                let lines = GetDIBits(mdc, bmp, 0, h as u32, px.as_mut_ptr() as *mut _, &mut bi, DIB_RGB_COLORS);
                 DeleteObject(bmp as _);
                 DeleteDC(mdc);
-                ReleaseDC(null_mut(), sdc);
+                DeleteDC(sdc);
+                assert!(copied != 0 && lines == h, "could not capture all scanlines for monitor {:?}", t(rect));
                 Shot { rect, px }
             }
             fn at(&self, x: i32, y: i32) -> u32 {
@@ -399,10 +403,12 @@ mod tests {
         }
 
         unsafe extern "system" fn collect(m: HMONITOR, _: HDC, _: *mut RECT, l: LPARAM) -> windows_sys::core::BOOL {
-            let mut mi: MONITORINFO = zeroed();
-            mi.cbSize = size_of::<MONITORINFO>() as u32;
-            GetMonitorInfoW(m, &mut mi);
-            (*(l as *mut Vec<(RECT, RECT)>)).push((mi.rcMonitor, mi.rcWork));
+            use windows_sys::Win32::Graphics::Gdi::MONITORINFOEXW;
+            let mut mi: MONITORINFOEXW = zeroed();
+            mi.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+            if GetMonitorInfoW(m, &mut mi.monitorInfo) != 0 {
+                (*(l as *mut Vec<(RECT, RECT, [u16; 32])>)).push((mi.monitorInfo.rcMonitor, mi.monitorInfo.rcWork, mi.szDevice));
+            }
             1
         }
 
@@ -413,24 +419,38 @@ mod tests {
             let mut fails = 0;
             let mons = {
                 let _pm = Pmv2::enter();
-                let mut v: Vec<(RECT, RECT)> = Vec::new();
+                let mut v: Vec<(RECT, RECT, [u16; 32])> = Vec::new();
                 EnumDisplayMonitors(null_mut(), null(), Some(collect), &mut v as *mut _ as LPARAM);
                 v
             };
-            let _ = writeln!(log, "monitors (PMv2): {:?}", mons.iter().map(|&(m, a)| (t(m), t(a))).collect::<Vec<_>>());
-            // the scratch "dragged" window: created system aware, like most apps' windows would be to topbar
+            assert!(!mons.is_empty(), "snap preview test needs an active monitor");
+            let _ = writeln!(log, "monitors (PMv2): {:?}", mons.iter().map(|&(m, a, _)| (t(m), t(a))).collect::<Vec<_>>());
+            // The scratch drag window and backdrop use physical monitor coordinates.
             let cls = wide("snapview_test");
             let wc = WNDCLASSW { lpfnWndProc: Some(DefWindowProcW), hInstance: GetModuleHandleW(null()), lpszClassName: cls.as_ptr(), hbrBackground: GetStockObject(WHITE_BRUSH) as _, ..zeroed() };
             RegisterClassW(&wc);
-            let scratch = CreateWindowExW(0, cls.as_ptr(), cls.as_ptr(), WS_OVERLAPPEDWINDOW, 0, 0, 300, 200, null_mut(), null_mut(), wc.hInstance, null());
             let fg0 = GetForegroundWindow();
-            for (mi, &(m, a)) in mons.iter().enumerate() {
-                // the scratch window in the bottom-right corner of the work area, away from the scan lines
-                {
+            for (mi, &(m, a, device)) in mons.iter().enumerate() {
+                // Keep the fixture above unrelated desktop windows on secondary monitors.
+                // The primary monitor still exercises the normal z-order band.
+                let top = mi != 0;
+                let (background, scratch) = {
                     let _pm = Pmv2::enter();
-                    SetWindowPos(scratch, null_mut(), a.right - 420, a.bottom - 320, 300, 200, SWP_NOZORDER | SWP_NOACTIVATE);
-                }
+                    let style = WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | if top { WS_EX_TOPMOST } else { 0 };
+                    // Own the pixels behind the preview so brightness and desktop activity do not affect the measurement.
+                    let background = CreateWindowExW(style, cls.as_ptr(), null(), WS_POPUP,
+                        a.left, a.top, a.right - a.left, a.bottom - a.top, null_mut(), null_mut(), wc.hInstance, null());
+                    let scratch = CreateWindowExW(style, cls.as_ptr(), cls.as_ptr(), WS_OVERLAPPEDWINDOW,
+                        a.right - 420, a.bottom - 320, 300, 200, null_mut(), null_mut(), wc.hInstance, null());
+                    (background, scratch)
+                };
+                assert!(!scratch.is_null() && !background.is_null(), "could not create snap test fixtures");
+                ShowWindow(background, SW_SHOWNOACTIVATE);
                 ShowWindow(scratch, SW_SHOWNOACTIVATE);
+                let band = if top { HWND_TOPMOST } else { HWND_TOP };
+                let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
+                assert_ne!(SetWindowPos(scratch, band, 0, 0, 0, 0, flags), 0, "could not raise snap test fixture");
+                assert_ne!(SetWindowPos(background, scratch, 0, 0, 0, 0, flags), 0, "could not place test background");
                 pump(300);
                 let cy = (m.top + m.bottom) / 2;
                 for (name, pt) in [("top", POINT { x: (m.left + m.right) / 2, y: m.top }), ("left", POINT { x: m.left, y: cy }), ("right", POINT { x: m.right - 1, y: cy })] {
@@ -438,10 +458,10 @@ mod tests {
                     let want = inset(target, INSET);
                     stop(); // the previous target's preview must not be in the copy taken before
                     pump(200);
-                    let before = Shot::take(m);
+                    let before = Shot::take(m, &device);
                     show_at(scratch, want);
                     pump(250);
-                    let after = Shot::take(m);
+                    let after = Shot::take(m, &device);
                     let p = PREVIEW.get();
                     let mut wr: RECT = zeroed();
                     {
@@ -462,10 +482,8 @@ mod tests {
                     let below = GetWindow(scratch, GW_HWNDNEXT);
                     let fg = GetForegroundWindow();
                     let topmost = GetWindowLongW(p, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0;
-                    let ok = measured == Some(t(want)) && t(wr) == t(want) && fg != p && hit != p && below == p && !topmost && inner;
-                    if !ok {
-                        fails += 1;
-                    }
+                    let ok = measured == Some(t(want)) && t(wr) == t(want) && fg != p && hit != p && below == p && topmost == top && inner;
+                    fails += !ok as i32;
                     let _ = writeln!(
                         log,
                         "mon {mi} {name:<5} target {:?} want {:?} window {:?} measured {:?} corner-pixel changed {corner} inner changed {inner} \
@@ -477,14 +495,20 @@ mod tests {
                     }
                 }
                 stop();
+                DestroyWindow(scratch);
+                DestroyWindow(background);
                 pump(100);
             }
-            // a topmost dragged window: the preview goes topmost, still just below it
-            {
+            // Verify a band transition and cleanup on the primary monitor too.
+            let (m, a, _) = mons[0];
+            let scratch = {
                 let _pm = Pmv2::enter();
-                SetWindowPos(scratch, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-            }
-            let (m, a) = mons[0];
+                CreateWindowExW(WS_EX_TOPMOST | WS_EX_NOACTIVATE, cls.as_ptr(), cls.as_ptr(), WS_OVERLAPPEDWINDOW,
+                    a.right - 420, a.bottom - 320, 300, 200, null_mut(), null_mut(), wc.hInstance, null())
+            };
+            assert!(!scratch.is_null(), "could not create the topmost fixture");
+            ShowWindow(scratch, SW_SHOWNOACTIVATE);
+            pump(150);
             let want = inset(edge_rule(POINT { x: m.left, y: (m.top + m.bottom) / 2 }, m, a).unwrap().1, INSET);
             show_at(scratch, want);
             pump(200);

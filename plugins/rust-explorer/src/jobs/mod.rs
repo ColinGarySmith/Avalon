@@ -693,7 +693,7 @@ mod tests {
     }
 
     /// By hand, on real data: `set RX_LIVE=<folder>` then `cargo test -p rust-explorer --release live_zip -- --ignored --nocapture`.
-    /// Packs the folder with our engine, unpacks it with Windows' tar, PowerShell's Expand-Archive and our own, and compares every file.
+    /// Packs the folder with our engine, unpacks it with Windows tar, .NET ZipFile and our own decoder, and compares every file.
     #[test]
     #[ignore]
     fn live_zip() {
@@ -715,9 +715,15 @@ mod tests {
         assert!(std::process::Command::new("tar").creation_flags(0x0800_0000).arg("-xf").arg(&z).arg("-C").arg(&a).status().unwrap().success());
         println!("LIVE tar unpacked in {:?}", t.elapsed());
         let t = Instant::now();
-        let ps = std::process::Command::new("powershell").creation_flags(0x0800_0000).args(["-NoProfile", "-Command", &format!("Expand-Archive -LiteralPath '{}' -DestinationPath '{}' -Force", z.display(), b.display())]).status().unwrap();
-        println!("LIVE Expand-Archive {} in {:?}", ps.success(), t.elapsed());
-        assert!(ps.success());
+        // Use the managed ZIP decoder without importing a PowerShell script module.
+        // Environment variables carry literal paths, including spaces and apostrophes.
+        let ps = std::process::Command::new("powershell").creation_flags(0x0800_0000)
+            .env("RX_ZIP_ARCHIVE", &z).env("RX_ZIP_DESTINATION", &b)
+            .args(["-NoProfile", "-NonInteractive", "-Command",
+                "$ErrorActionPreference = 'Stop'; Add-Type -AssemblyName System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::ExtractToDirectory($env:RX_ZIP_ARCHIVE, $env:RX_ZIP_DESTINATION)"])
+            .status().expect("Windows PowerShell must be available for ZIP interoperability checks");
+        println!("LIVE .NET ZipFile {} in {:?}", ps.success(), t.elapsed());
+        assert!(ps.success(), "Windows PowerShell could not extract the test archive with .NET ZipFile");
         let t = Instant::now();
         extract_one(&z, &c).unwrap();
         println!("LIVE ours unpacked in {:?}", t.elapsed());
