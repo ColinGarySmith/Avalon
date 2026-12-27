@@ -2,10 +2,12 @@
 
 Work on Avalon in this repository on `main`. The first Avalon snapshot is
 `193c9f0`, directly descended from WinRust `e69e9de`. Compare with
-`git diff e69e9de HEAD` to see the changes. The winrust references record
-the original branch tips locally. No remote is configured.
+`git diff e69e9de HEAD` to see the changes. The branch tracks
+`origin/main` on GitHub. The three upstream side branches are archived under
+`winrust/`. For a fresh checkout, follow the [standalone build instructions](README.md#build-and-run-alongside-windows-explorer).
 
-Keep Avalon-Latest beside this checkout. Open Avalon.lnk and Quick Nav.lnk
+If you already use the local preview bundle, keep Avalon-Latest beside this checkout.
+Open Avalon.lnk and Quick Nav.lnk
 start the standalone file manager alongside Explorer. The taskbar preview
 is a separate program. No installation is required.
 
