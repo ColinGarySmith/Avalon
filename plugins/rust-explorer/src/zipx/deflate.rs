@@ -85,7 +85,8 @@ impl Deflater {
                 break;
             }
             cand = nxt;
-            chain -= 1;
+            // A long match can exhaust the budget when the chain is shortened above.
+            chain = chain.saturating_sub(1);
         }
         if best < 4 && !(best == 3 && best_d <= 4096) { (0, 0) } else { (best as u32, best_d as u32) }
     }
@@ -278,3 +279,26 @@ pub fn deflate(data: &[u8]) -> Vec<u8> {
 
 pub const CHUNK: usize = 1 << 20;
 pub(super) const FLUSH_AT: usize = (1 << 19) + WIN;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn late_long_match_exhausts_chain_without_wrapping() {
+        const STRIDE: usize = 260;
+        let i = (MAX_CHAIN as usize - 1) * STRIDE;
+        let mut data = vec![b'b'; i + 258];
+        data[i..].fill(b'a');
+        data[..258].fill(b'a');
+        data[STRIDE..STRIDE + 128].fill(b'a');
+        let mut deflater = Deflater::new();
+        for start in (0..i).step_by(STRIDE) {
+            data[start..start + 4].fill(b'a');
+            deflater.ins(&data, start);
+        }
+        // The long candidate runs down the remaining budget before the oldest,
+        // full-length candidate can be considered.
+        assert_eq!(deflater.search(&data, i), (128, (i - STRIDE) as u32));
+    }
+}

@@ -139,7 +139,7 @@ pub(crate) unsafe fn paint_chrome(hwnd: HWND) {
 
     // toolbar buttons
     SelectObject(dc, f_glyph);
-    for (k, r, g, enabled) in [(BACK, l.back, "\u{E72B}", can_back), (FWD, l.fwd, "\u{E72A}", can_fwd), (UP, l.up, "\u{E74A}", true), (RELOAD, l.reload, "\u{E72C}", true), (SEARCH, l.search, "\u{E721}", true), (VIEW, l.view, if thumbs { "\u{E80A}" } else { "\u{E8FD}" }, true), (MORE, l.more, "\u{E712}", true)] {
+    for (k, r, g, enabled) in [(BACK, l.back, "\u{E72B}", can_back), (FWD, l.fwd, "\u{E72A}", can_fwd), (UP, l.up, "\u{E74A}", true), (RELOAD, l.reload, "\u{E72C}", true), (SEARCH, l.search, "\u{E721}", true), (VIEW, l.view, if crate::recycle::visible() { "\u{EA37}" } else if thumbs { "\u{E80A}" } else { "\u{E8FD}" }, true), (MORE, l.more, "\u{E712}", true)] {
         let enabled = enabled && !disabled(k);
         if enabled { glow(dc, k, r, pal().bg, pal().hover, sc(8), hot == k); }
         text(dc, g, r, if enabled { pal().text } else { off() }, DT_CENTER);
@@ -182,12 +182,13 @@ pub(crate) unsafe fn paint_chrome(hwnd: HWND) {
         text(dc, CMD_GLYPHS[i], *r, if disabled(key) { off() } else { pal().text }, DT_CENTER);
     }
 
-    SelectObject(dc, f_txt);
+    SelectObject(dc, if look::COMPACT { f_glyph } else { f_txt });
     for (i, r) in l.bin.iter().enumerate() {
         let key = BIN_ACTION + i as i32;
         let enabled = !disabled(key);
         if enabled { glow(dc, key, *r, pal().bg, pal().hover, 0, hot == key); }
-        text(dc, crate::recycle::bar_label(i), *r, if enabled { pal().text } else { off() }, DT_CENTER);
+        let label = if look::COMPACT { crate::recycle::bar_glyph(i) } else { crate::recycle::bar_label(i) };
+        text(dc, label, *r, if enabled { pal().text } else { off() }, DT_CENTER);
     }
     // address pill: accent outline while it is being edited
     let focused = !edit.is_null() && GetFocus() == edit;

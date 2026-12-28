@@ -8,6 +8,13 @@ use super::paint::matches;
 use crate::{menu, put};
 use windows_sys::Win32::{Graphics::Gdi::*, UI::{Controls::*, Input::KeyboardAndMouse::{SetFocus, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT}, WindowsAndMessaging::*}};
 
+// The live sort belongs to this Bin view; new panes read the persisted default.
+thread_local! {
+    static SORT: Cell<(usize, bool)> = Cell::new(crate::ui::preferences::bin_sort());
+}
+
+pub(crate) fn sort_order() -> (usize, bool) { SORT.get() }
+
 pub(super) unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if let Some(result) = crate::ui::caption_message(h, m, wp, lp) { return result; }
     let style_changed = m == winrust_common::style::msg() || (m == WM_SETTINGCHANGE && wp == SPI_SETNONCLIENTMETRICS as usize);
@@ -37,12 +44,14 @@ pub(super) unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
         WM_BIN_LOADED => {
             let mut all = *Box::from_raw(lp as *mut Vec<Item>);
             if wp as u64 == GEN.get() {
-                sort(&mut all, BIN_SORT_COL.load(Relaxed), BIN_SORT_ASC.load(Relaxed));
+                let (col, asc) = sort_order();
+                sort(&mut all, col, asc);
                 ALL.set(all);
                 LOADING.set(false);
                 KillTimer(h, TIMER_LOAD);
                 drop_big_icon(); // full / empty may have changed
                 apply(h);
+                super::embedded::restore_loaded();
             }
             0
         }
@@ -112,9 +121,11 @@ pub(super) unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
                 LVN_ITEMCHANGED => { super::embedded::refresh_bar(); InvalidateRect(h, ptr::null(), 0); } // the buttons follow the selection
                 LVN_COLUMNCLICK => {
                     let c = (*(lp as *const NMLISTVIEW)).iSubItem as usize;
-                    let asc = if BIN_SORT_COL.load(Relaxed) == c { !BIN_SORT_ASC.load(Relaxed) } else { c != 2 && c != 3 }; // dates and sizes start big
-                    BIN_SORT_COL.store(c, Relaxed);
-                    BIN_SORT_ASC.store(asc, Relaxed);
+                    if c >= 4 { return 0; }
+                    let (old_col, old_asc) = sort_order();
+                    let asc = if old_col == c { !old_asc } else { c != 2 && c != 3 }; // dates and sizes start big
+                    SORT.set((c, asc));
+                    crate::ui::preferences::save_bin_sort(c, asc);
                     ALL.with_borrow_mut(|v| sort(v, c, asc));
                     apply(h);
                     InvalidateRect(put(list, LVM_GETHEADER, 0, 0) as HWND, ptr::null(), 0);
@@ -124,7 +135,7 @@ pub(super) unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
                     let vk = (*(lp as *const NMLVKEYDOWN)).wVKey as u32;
                     let mods = current_mods();
                     if get(Action::ExplorerRefresh).matches(mods, vk) {
-                        reload(h);
+                        if visible() { super::embedded::refresh(); } else { reload(h); }
                     } else if get(Action::ExplorerSearch).matches(mods, vk) {
                         if visible() { crate::search_focus(); } else { SetFocus(EDIT.get()); }
                     } else {

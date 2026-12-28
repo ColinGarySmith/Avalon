@@ -431,12 +431,11 @@ mod tests {
             RegisterClassW(&wc);
             let fg0 = GetForegroundWindow();
             for (mi, &(m, a, device)) in mons.iter().enumerate() {
-                // Keep the fixture above unrelated desktop windows on secondary monitors.
-                // The primary monitor still exercises the normal z-order band.
-                let top = mi != 0;
+                // Keep the capture fixtures above unrelated windows on every monitor.
+                // The normal z-order band is checked separately below.
                 let (background, scratch) = {
                     let _pm = Pmv2::enter();
-                    let style = WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | if top { WS_EX_TOPMOST } else { 0 };
+                    let style = WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
                     // Own the pixels behind the preview so brightness and desktop activity do not affect the measurement.
                     let background = CreateWindowExW(style, cls.as_ptr(), null(), WS_POPUP,
                         a.left, a.top, a.right - a.left, a.bottom - a.top, null_mut(), null_mut(), wc.hInstance, null());
@@ -447,9 +446,8 @@ mod tests {
                 assert!(!scratch.is_null() && !background.is_null(), "could not create snap test fixtures");
                 ShowWindow(background, SW_SHOWNOACTIVATE);
                 ShowWindow(scratch, SW_SHOWNOACTIVATE);
-                let band = if top { HWND_TOPMOST } else { HWND_TOP };
                 let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
-                assert_ne!(SetWindowPos(scratch, band, 0, 0, 0, 0, flags), 0, "could not raise snap test fixture");
+                assert_ne!(SetWindowPos(scratch, HWND_TOPMOST, 0, 0, 0, 0, flags), 0, "could not raise snap test fixture");
                 assert_ne!(SetWindowPos(background, scratch, 0, 0, 0, 0, flags), 0, "could not place test background");
                 pump(300);
                 let cy = (m.top + m.bottom) / 2;
@@ -482,7 +480,7 @@ mod tests {
                     let below = GetWindow(scratch, GW_HWNDNEXT);
                     let fg = GetForegroundWindow();
                     let topmost = GetWindowLongW(p, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0;
-                    let ok = measured == Some(t(want)) && t(wr) == t(want) && fg != p && hit != p && below == p && topmost == top && inner;
+                    let ok = measured == Some(t(want)) && t(wr) == t(want) && fg != p && hit != p && below == p && topmost && inner;
                     fails += !ok as i32;
                     let _ = writeln!(
                         log,
@@ -499,14 +497,15 @@ mod tests {
                 DestroyWindow(background);
                 pump(100);
             }
-            // Verify a band transition and cleanup on the primary monitor too.
+            // The pixel checks exercised topmost windows. Verify the same overlay
+            // returns to the normal band and stays below a normal dragged window.
             let (m, a, _) = mons[0];
             let scratch = {
                 let _pm = Pmv2::enter();
-                CreateWindowExW(WS_EX_TOPMOST | WS_EX_NOACTIVATE, cls.as_ptr(), cls.as_ptr(), WS_OVERLAPPEDWINDOW,
+                CreateWindowExW(WS_EX_NOACTIVATE, cls.as_ptr(), cls.as_ptr(), WS_OVERLAPPEDWINDOW,
                     a.right - 420, a.bottom - 320, 300, 200, null_mut(), null_mut(), wc.hInstance, null())
             };
-            assert!(!scratch.is_null(), "could not create the topmost fixture");
+            assert!(!scratch.is_null(), "could not create the normal-band fixture");
             ShowWindow(scratch, SW_SHOWNOACTIVATE);
             pump(150);
             let want = inset(edge_rule(POINT { x: m.left, y: (m.top + m.bottom) / 2 }, m, a).unwrap().1, INSET);
@@ -515,9 +514,9 @@ mod tests {
             let p = PREVIEW.get();
             let (topmost, below) = (GetWindowLongW(p, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0, GetWindow(scratch, GW_HWNDNEXT));
             let st = GetWindowLongW(scratch, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0;
-            let ok = st && topmost && below == p;
+            let ok = !st && !topmost && below == p;
             fails += !ok as i32;
-            let _ = writeln!(log, "topmost dragged window (scratch topmost {st}): preview topmost {topmost}, just below it {} -> {}", below == p, if ok { "OK" } else { "FAIL" });
+            let _ = writeln!(log, "normal dragged window (scratch topmost {st}): preview topmost {topmost}, just below it {} -> {}", below == p, if ok { "OK" } else { "FAIL" });
             stop();
             pump(100);
             let ok = IsWindowVisible(p) == 0;

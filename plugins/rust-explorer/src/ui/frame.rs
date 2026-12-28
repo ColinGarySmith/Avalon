@@ -76,9 +76,17 @@ pub fn style_browser_list(list: HWND, edit: HWND) {
     unsafe {
         SendMessageW(edit, WM_SETFONT, body as usize, 1);
         if look::COMPACT { SendMessageW(edit, 0x00D3, 3, 0); } // EM_SETMARGINS: breadcrumb padding is already included
-        let hdr = SendMessageW(list, LVM_GETHEADER, 0, 0) as HWND;
-        if !hdr.is_null() { SetWindowSubclass(hdr, Some(hdr_sub), 2, 0); } // divider drags go through `resize_column`
+        install_column_header(list);
     }
+}
+
+pub(crate) unsafe fn install_column_header(list: HWND) {
+    let hdr = SendMessageW(list, LVM_GETHEADER, 0, 0) as HWND;
+    if !hdr.is_null() { SetWindowSubclass(hdr, Some(hdr_sub), 2, 0); }
+}
+
+thread_local! {
+    static BIN_DRAG_WIDTHS: Cell<Option<[i32; 3]>> = const { Cell::new(None) };
 }
 
 /// The column dividers are dragged here, not by the header itself: the header's own drag draws a tracking line and
@@ -87,15 +95,18 @@ pub fn style_browser_list(list: HWND, edit: HWND) {
 /// column `k` through `resize_column`; the right edge of the last column does not move, so the columns always fill
 /// the list.
 unsafe extern "system" fn hdr_sub(h: HWND, m: u32, wp: WPARAM, lp: LPARAM, _id: usize, _data: usize) -> LRESULT {
+    let list = GetParent(h);
+    let bin = list == recycle::list_window();
     match m {
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
             let mut ht: HDHITTESTINFO = std::mem::zeroed();
             ht.pt = POINT { x: (lp & 0xFFFF) as i16 as i32, y: ((lp >> 16) & 0xFFFF) as i16 as i32 };
             SendMessageW(h, HDM_HITTEST, 0, &mut ht as *mut _ as isize);
             if ht.flags & HHT_ONDIVIDER != 0 {
-                let list = GetParent(h);
                 let k = ht.iItem;
-                if m == WM_LBUTTONDOWN && (0..3).contains(&k) && columns_resizable(list) {
+                let resizable = if bin { columns::bin_resizable(list) } else { columns_resizable(list) };
+                if m == WM_LBUTTONDOWN && (0..3).contains(&k) && resizable {
+                    BIN_DRAG_WIDTHS.set(None);
                     let kleft: i32 = (0..k).map(|j| SendMessageW(list, LVM_GETCOLUMNWIDTH, j as usize, 0) as i32).sum();
                     COLDIM.set(Some((k as usize, kleft)));
                     SetCapture(h);
@@ -105,19 +116,27 @@ unsafe extern "system" fn hdr_sub(h: HWND, m: u32, wp: WPARAM, lp: LPARAM, _id: 
         }
         WM_MOUSEMOVE => {
             if let Some((k, kleft)) = COLDIM.get() {
-                resize_column(GetParent(h), k, (lp & 0xFFFF) as i16 as i32 - kleft);
+                let target = lp as i16 as i32 - kleft;
+                if bin {
+                    if let Some(widths) = columns::resize_bin_column(list, k, target) { BIN_DRAG_WIDTHS.set(Some(widths)); }
+                } else { resize_column(list, k, target); }
                 SetCursor(LoadCursorW(ptr::null_mut(), IDC_SIZEWE));
                 return 0;
             }
         }
         WM_LBUTTONUP => {
             if COLDIM.replace(None).is_some() {
-                preferences::save_columns(COL_W.get());
+                if bin {
+                    if let Some(widths) = BIN_DRAG_WIDTHS.take() { preferences::save_bin_columns(widths); }
+                } else { preferences::save_columns(COL_W.get()); }
                 ReleaseCapture();
                 return 0;
             }
         }
-        WM_CAPTURECHANGED => { COLDIM.set(None); }
+        WM_CAPTURECHANGED => {
+            COLDIM.set(None);
+            if BIN_DRAG_WIDTHS.take().is_some() { columns::fit_bin_columns(list); }
+        }
         WM_SETCURSOR if COLDIM.get().is_some() => {
             SetCursor(LoadCursorW(ptr::null_mut(), IDC_SIZEWE));
             return 1;

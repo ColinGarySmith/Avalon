@@ -37,6 +37,8 @@ pub(super) fn large_label() -> &'static str { t!("Крупные значки", 
 pub(super) fn medium_label() -> &'static str { t!("Обычные значки", "Medium icons", ja: "中アイコン", pt: "Ícones médios", zh: "中等图标", es: "Íconos medianos", de: "Mittelgroße Symbole", fr: "Icônes moyennes", tr: "Orta boy simgeler", tw: "中圖示", ko: "보통 아이콘", uk: "Звичайні значки") }
 pub(super) fn small_label() -> &'static str { t!("Мелкие значки", "Small icons", ja: "小さいアイコン", pt: "Ícones pequenos", zh: "小图标", es: "Íconos pequeños", de: "Kleine Symbole", fr: "Petites icônes", tr: "Küçük simgeler", tw: "小圖示", ko: "작은 아이콘", uk: "Дрібні значки") }
 
+fn details_label() -> &'static str { t!("Таблица", "Details", ja: "詳細", pt: "Detalhes", zh: "详细信息", es: "Detalles", de: "Details", fr: "Détails", tr: "Ayrıntılar", tw: "詳細資料", ko: "자세히", uk: "Таблиця") }
+
 /// Adds the views to menu `m`, the one shown now ticked.
 pub(super) unsafe fn append(m: HMENU) {
     let size = saved_thumb_size();
@@ -46,13 +48,14 @@ pub(super) unsafe fn append(m: HMENU) {
         (1, "\u{E80A}", large_label()),
         (2, "\u{E8A9}", medium_label()),
         (3, "\u{E8FD}", small_label()),
-        (4, "\u{EA37}", t!("Таблица", "Details", ja: "詳細", pt: "Detalhes", zh: "详细信息", es: "Detalles", de: "Details", fr: "Détails", tr: "Ayrıntılar", tw: "詳細資料", ko: "자세히", uk: "Таблиця")),
+        (4, "\u{EA37}", details_label()),
     ];
     for (i, glyph, label) in rows { unsafe { menu::item(m, FIRST + i, glyph, &format!("{label}\tCtrl+Shift+{}", if i == 4 { 6 } else { i + 1 }), FIRST + i == now && !menus::quicknav::enabled()) }; }
 }
 
 /// The view picked as menu id `id`.
 pub(super) fn pick(h: HWND, id: usize) {
+    if recycle::visible() { return; }
     if menus::quicknav::enabled() || menus::quicknav::hold::temporary(ST.with_borrow(|s| s.list)) { menus::quicknav::set(h,false); }
     match id.checked_sub(FIRST).and_then(|i| VIEWS.get(i)) {
         Some(&size) => set_thumb_size(h, size),
@@ -75,12 +78,15 @@ pub(super) fn drop_down(h: HWND) {
     let id = unsafe {
         let m = CreatePopupMenu();
         menu::item(m, DUAL_PANE, "", &dual_caption(), panes::enabled());
-        if !showing_drives() && !recycle::visible() {
-            append(m);
+        let bin = recycle::visible();
+        if bin {
+            menu::item(m, DETAILS, "\u{EA37}", details_label(), true);
+        } else if !showing_drives() { append(m); }
+        if bin || !showing_drives() {
             menu::sep(m);
             menu::item(m, FULL_ROW, "", t!("Выделять всю строку", "Full-row selection"), ui::preferences::full_row_select());
         }
-        if ui::look::COMPACT {
+        if ui::look::COMPACT && !bin {
             menu::item(m, HIDDEN_ITEMS, "", t!("Скрытые элементы", "Hidden items"), SHOW_HIDDEN.load(Relaxed));
             menu::item(m, QUICK_NAV, "\u{E8FD}", "Quick Nav", menus::quicknav::enabled());
             let hover = CreatePopupMenu();
@@ -131,7 +137,7 @@ pub(super) fn drop_down(h: HWND) {
         if let Some(action) = ui::pin_action(&folder.path) { edit_pin(h, &folder.path, action); }
     } else if id as usize == FULL_ROW {
         ui::preferences::set_full_row_select(!ui::preferences::full_row_select());
-        unsafe { InvalidateRect(ST.with_borrow(|st| st.list), ptr::null(), 0); }
+        unsafe { InvalidateRect(if recycle::visible() { recycle::list_window() } else { ST.with_borrow(|st| st.list) }, ptr::null(), 0); }
     } else if (NAV_FIRST..NAV_FIRST + 5).contains(&(id as usize)) {
         ui::preferences::toggle_nav(id as usize - NAV_FIRST);
         let nav = ui::nav_window() as HWND;

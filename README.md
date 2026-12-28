@@ -16,7 +16,7 @@ familiar as finding a file.
 *Quick Nav in a running preview with sample files. The highlights trace each
 path from the first folder to the current column.*
 
-[Build and run](#build-and-run-alongside-windows-explorer) · [Try Quick Nav](#try-quick-nav) · [Test results](#test-results) · [Give feedback](#give-feedback)
+[Download Pre-alpha 3](https://github.com/ColinGarySmith/Avalon/releases/tag/v0.1.0-pre-alpha.3) · [Build and run](#build-and-run-alongside-windows-explorer) · [Try Quick Nav](#try-quick-nav) · [Test results](#test-results) · [Give feedback](#give-feedback)
 
 > [!WARNING]
 > **Keep Windows Explorer running as your shell.** Development is continuous
@@ -41,6 +41,7 @@ have no place in that design.
 | --- | --- |
 | [Quick Nav](plugins/rust-explorer/src/menus/quicknav) | Open folders in cascading columns with one click. Type the start of a name, resize columns, browse ZIP files or enable delayed hover under View. |
 | [Dual panes](plugins/rust-explorer/src/panes.rs) | Keep independent tabs and paths on each side. Drag between columns and watch the receiving folder refresh in place. |
+| [Recycle Bin](plugins/rust-explorer/src/recycle) | Open it in either pane in Details view. The Bin remembers its column widths and sort order separately, and each tab keeps its Bin filter and selection. With full-row selection off, unused row space behaves like the background. |
 | [File operations](plugins/rust-explorer/src/jobs/journal.rs) | Follow progress in the window, resolve merge conflicts in the receiving pane and undo a supported batch with Ctrl+Z. |
 | [Appearance](common/src/style/phosphor.rs) | Use compact rows, square corners and opaque surfaces. Click the theme name in the status bar to try Amber Phosphor, Green Phosphor or Ice Blue and adjust the icon tint. |
 | [Taskbar and Start](plugins/topbar/src/shell_preview.rs) | Try a cascading Start menu, per-monitor window buttons and top or bottom placement in a separate preview. |
@@ -48,12 +49,16 @@ have no place in that design.
 The [Avalon design brief](docs/fork-design.md) covers the longer-term plan,
 previous test results and the Windows components Avalon still calls.
 
+## Download and try the preview
+
+Download the [Windows x64 ZIP](https://github.com/ColinGarySmith/Avalon/releases/tag/v0.1.0-pre-alpha.3), extract it and open **Avalon Explorer.exe**. To try the taskbar and Start menu, open **Avalon Taskbar Preview.exe**. Right-click an empty part of the bar and choose **Close preview** when you're done. Leave Windows Explorer running as your shell. The ZIP includes launch instructions, license notices and a separate download checksum on the release page.
+
 ## Build and run alongside Windows Explorer
 
 Use a normal PowerShell window on **64-bit Windows**. Install Git, current
 stable Rust with the MSVC toolchain (`x86_64-pc-windows-msvc`) and Visual Studio
 Build Tools with **Desktop development with C++** and a Windows SDK. You need
-read access to this GitHub repository. The first build needs network access to fetch any dependencies missing from Cargo’s cache.
+a copy of this public repository. The first build needs network access to fetch any dependencies missing from Cargo’s cache.
 
 ### 1. Build the standalone previews
 
@@ -96,6 +101,8 @@ Avalon still uses some WinRust settings paths, including
 
 ## Try Quick Nav
 
+**Start** at the top of Quick Access opens your Windows Start Menu folder. Use its cascading columns to browse your shortcuts.
+
 1. **Follow a trail.** Click a folder once, then a subfolder in the next column. Choose a sibling in an earlier column. The columns to its right should follow the new choice.
 2. **Check file details.** Double-click a folder to see Date modified, Type and Size. Press **Alt+Left** to go back. The previous Quick Nav trail and highlights should return.
 3. **Work in two places.** Press **Ctrl+Shift+D** to split the window. Browse independently on the right. Toggle the split again to keep the active pane.
@@ -137,16 +144,16 @@ highlighted paths. A plain drag between different drives or SMB shares normally
 
 ## Test results
 
-**876 passed, 0 failed, 14 ignored** on Windows x64 at [`d21e55d`](https://github.com/ColinGarySmith/Avalon/commit/d21e55d7ec3de6ad78753b84e62df0aea0b702f7).
+**877 passed, 0 failed, 14 opt-in tests excluded from the default run** on Windows x64 for [Pre-alpha 3](https://github.com/ColinGarySmith/Avalon/releases/tag/v0.1.0-pre-alpha.3).
 These counts cover the two preview packages with `shell-preview` enabled.
 The other WinRust workspace packages have separate tests.
 
 | Suite | Passed | Failed | Ignored |
 | --- | ---: | ---: | ---: |
-| File manager | 333 | 0 | 4 |
+| File manager | 334 | 0 | 4 |
 | Taskbar and Start | 516 | 0 | 10 |
 | Taskbar integration tests (8 layout + 19 Start pins) | 27 | 0 | 0 |
-| **Total** | **876** | **0** | **14** |
+| **Total** | **877** | **0** | **14** |
 
 Run this from the repository root to get the counts for your checkout.
 Ignored tests include benchmarks and checks that need local fixtures,
@@ -156,7 +163,18 @@ hardware or a particular Windows shell configuration.
 cargo test --locked -p rust-explorer -p topbar --features rust-explorer/shell-preview,topbar/shell-preview -- --test-threads=1
 ```
 
-### Interactive Windows test
+### Recycle Bin and dual-pane regression test
+
+The [split-pane test](scripts/Test-AvalonRecycleBinSplit.ps1) drives Avalon with Recycle Bin on either side and a regular folder in Details on the other. It checks independent sorting and column widths, both splitter directions, Refresh, Back and Forward, maximize and restore, collapse to either active pane, and persistence across restart. It uses an isolated settings profile and leaves the Recycle Bin contents in place. Run it from the repository root on an interactive desktop at 100% scaling with the mouse and keyboard free.
+
+```powershell
+foreach ($side in 'Right', 'Left') {
+    powershell -NoProfile -STA -ExecutionPolicy Bypass -File .\scripts\Test-AvalonRecycleBinSplit.ps1 -BinSide $side
+    if ($LASTEXITCODE) { throw "Recycle Bin split test failed for $side" }
+}
+```
+
+### Interactive merge and undo test
 
 The [merge and undo script](scripts/Test-AvalonMergeUndo.ps1) drives a real
 Avalon window. Use an interactive desktop at 100% scaling. Leave the mouse

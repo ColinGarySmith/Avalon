@@ -14,7 +14,7 @@ pub(super) fn detail_name(name: &str, drives: bool) -> Cow<'_, str> {
     if look::COMPACT { Cow::Borrowed(raw) } else { Cow::Owned(crate::shown_name(raw, false)) }
 }
 
-pub(super) fn name_cell(row: RECT, column_end: i32, icon_width: i32) -> RECT {
+pub(crate) fn name_cell(row: RECT, column_end: i32, icon_width: i32) -> RECT {
     rc(row.left + sc(look::ICON_X) + icon_width + sc(look::ICON_GAP),
         row.top + sc(CARD_TOP), column_end - sc(look::CELL_PAD), row.bottom - sc(CARD_BOTTOM))
 }
@@ -29,37 +29,39 @@ unsafe fn width(name: &str, dc: HDC) -> i32 {
     n
 }
 
-pub(super) unsafe fn label_bounds(dc: HDC, name: &str, row: RECT, cell: RECT, column_end: i32) -> RECT {
+pub(crate) unsafe fn label_bounds(dc: HDC, name: &str, row: RECT, cell: RECT, column_end: i32) -> RECT {
     let pad = sc(look::LABEL_PAD);
     let right = (cell.left + width(name, dc) + pad).min(column_end);
     rc(row.left + sc(look::ICON_X) - pad, cell.top, right, cell.bottom)
 }
 
 /// Same extent as the painted label. Only an uncached item needs a DC.
-pub(super) unsafe fn detail_bounds(list: HWND, i: usize, row: RECT) -> Option<RECT> {
+pub(crate) unsafe fn list_label_bounds(list: HWND, name: &str, row: RECT) -> Option<RECT> {
     let end = row.left + SendMessageW(list, LVM_GETCOLUMNWIDTH, 0, 0) as i32;
-    let mut iw = 0;
-    let mut ih = 0;
+    let (mut iw, mut ih) = (0, 0);
     let il = SendMessageW(list, LVM_GETIMAGELIST, LVSIL_SMALL as usize, 0);
     ImageList_GetIconSize(il as _, &mut iw, &mut ih);
     let cell = name_cell(row, end, iw);
     let pad = sc(look::LABEL_PAD);
+    if let Some(n) = WIDTHS.with_borrow(|widths| widths.get(name).copied()) {
+        return Some(rc(row.left + sc(look::ICON_X) - pad, cell.top, (cell.left + n + pad).min(end), cell.bottom));
+    }
+    let dc = GetDC(list);
+    if dc.is_null() { return None; }
+    let old = SelectObject(dc, list_fonts().0 as HFONT);
+    let bound = label_bounds(dc, name, row, cell, end);
+    SelectObject(dc, old);
+    ReleaseDC(list, dc);
+    Some(bound)
+}
+
+pub(super) unsafe fn detail_bounds(list: HWND, i: usize, row: RECT) -> Option<RECT> {
     ST.with(|st| {
         let st = st.try_borrow().ok()?;
         let item = st.rows.get(i)?;
         if item.hdr { return None; }
         let name = detail_name(&item.name, this_pc(&st.dir) && !searching());
-        let cached = WIDTHS.with_borrow(|widths| widths.get(name.as_ref()).copied());
-        let right = if let Some(n) = cached { (cell.left + n + pad).min(end) } else {
-            let dc = GetDC(list);
-            if dc.is_null() { return None; }
-            let old = SelectObject(dc, list_fonts().0 as HFONT);
-            let bound = label_bounds(dc, &name, row, cell, end);
-            SelectObject(dc, old);
-            ReleaseDC(list, dc);
-            bound.right
-        };
-        Some(rc(row.left + sc(look::ICON_X) - pad, cell.top, right, cell.bottom))
+        list_label_bounds(list, &name, row)
     })
 }
 

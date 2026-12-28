@@ -8,12 +8,16 @@ pub(crate) const TIP_DELAY: u32 = 450; // how long the pointer rests on a button
 pub(crate) const TIP_GAP: i32 = 6;
 
 /// Tooltip text of a toolbar element ("" = none), so every button says what it does.
+pub(crate) fn refresh_label() -> &'static str {
+    t!("Обновить", "Refresh", ja: "最新の情報に更新", pt: "Atualizar", zh: "刷新", es: "Actualizar", de: "Aktualisieren", fr: "Actualiser", tr: "Yenile", tw: "重新整理", uk: "Оновити")
+}
+
 pub(crate) fn tip_text(k: i32) -> &'static str {
     match k {
         BACK => t!("Назад", "Back", ja: "戻る", pt: "Voltar", zh: "后退", es: "Atrás", de: "Zurück", fr: "Précédent", tr: "Geri", tw: "上一頁", uk: "Назад"),
         FWD => t!("Вперёд", "Forward", ja: "進む", pt: "Avançar", zh: "前进", es: "Adelante", de: "Vorwärts", fr: "Suivant", tr: "İleri", tw: "下一頁", uk: "Уперед"),
         UP => t!("Вверх", "Up", ja: "上へ", pt: "Acima", zh: "向上一级", es: "Subir", de: "Nach oben", fr: "Monter", tr: "Yukarı", tw: "上一層", uk: "Угору"),
-        RELOAD => t!("Обновить", "Refresh", ja: "最新の情報に更新", pt: "Atualizar", zh: "刷新", es: "Actualizar", de: "Aktualisieren", fr: "Actualiser", tr: "Yenile", tw: "重新整理", uk: "Оновити"),
+        RELOAD => refresh_label(),
         NEW => new_label(),
         SEARCH => t!("Поиск", "Search", ja: "検索", pt: "Pesquisar", zh: "搜索", es: "Buscar", de: "Suchen", fr: "Rechercher", tr: "Ara", tw: "搜尋", uk: "Пошук"),
         DUAL => viewmode::dual_title(),

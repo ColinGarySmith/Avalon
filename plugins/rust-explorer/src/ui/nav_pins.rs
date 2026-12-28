@@ -23,7 +23,7 @@ pub(crate) struct NavItem { pub(crate) title: String, pub(crate) path: PathBuf, 
 pub(crate) fn nav_h(index: usize, it: &NavItem) -> i32 {
     // Keep the underlying pin indices stable for saved ordering and drop targets.
     if index < FIRST_PIN + PIN_COUNT.get() && !preferences::nav_visible(4) { return 0; }
-    if it.path.as_os_str().is_empty() && !preferences::nav_visible(3) { return 0; }
+    if it.path.as_os_str().is_empty() && (it.glyph == START_GLYPH || !preferences::nav_visible(3)) { return 0; }
     let fixed = match it.glyph { "\u{E80F}" => Some(0), "\u{E74D}" => Some(1), "\u{E7F4}" if it.path == std::path::Path::new(THIS_PC) => Some(2), _ => None };
     if fixed.is_some_and(|i| !preferences::nav_visible(i)) { return 0; }
     sc(if it.path.as_os_str().is_empty() { NAV_HEAD } else if it.cap.is_some() { NAV_DRIVE } else { NAV_ROW })
@@ -83,8 +83,9 @@ pub(crate) unsafe fn nav_on_grip(h: HWND, x: i32) -> bool {
 }
 
 /// The Home row: its menu offers "Show OneDrive in Quick access" while that row is hidden.
-pub const HOME_ROW: usize = 1;
-pub(crate) const FIRST_PIN: usize = HOME_ROW + 1; // after the Quick access heading and Home
+pub const HOME_ROW: usize = if look::COMPACT { 2 } else { 1 };
+pub(crate) const FIRST_PIN: usize = HOME_ROW + 1; // after the fixed Quick Access rows
+pub(crate) const START_GLYPH: &str = "\u{E782}";
 /// The fixed OneDrive row's glyph; pinned rows never use it, so it tells that row apart from a pin of the same folder.
 pub(crate) const ONEDRIVE_GLYPH: &str = "\u{E753}";
 

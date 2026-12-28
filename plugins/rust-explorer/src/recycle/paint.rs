@@ -1,7 +1,6 @@
 //! rust-explorer --bin: sorting, layout metrics, header painting, and row drawing.
-
-
 use super::*;
+use crate::ui::{self, look};
 use crate::{icon_of, name_key, put, size_text, sort_by};
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::UI::{Controls::*, Input::KeyboardAndMouse::GetFocus, Shell::{SHGSI_ICON, SHGSI_LARGEICON, SHGetStockIconInfo, SHSTOCKICONINFO, SIID_RECYCLER, SIID_RECYCLERFULL}, WindowsAndMessaging::*};
@@ -24,8 +23,6 @@ pub(super) fn matches(it: &Item, q: &str) -> bool {
     let p = it.orig.to_string_lossy().to_lowercase();
     q.split_whitespace().all(|w| p.contains(&w.to_lowercase()))
 }
-
-// ---------- the window ----------
 
 pub(super) fn rc(l: i32, t: i32, r: i32, b: i32) -> RECT { RECT { left: l, top: t, right: r, bottom: b } }
 pub(super) fn inside(r: &RECT, x: i32, y: i32) -> bool { x >= r.left && x < r.right && y >= r.top && y < r.bottom }
@@ -189,7 +186,6 @@ pub(super) unsafe fn paint(h: HWND) {
     EndPaint(h, &ps);
 }
 
-/// The rows, painted like the file manager's: accent pill for the selection, a soft one under the pointer.
 pub(super) unsafe fn draw(lp: LPARAM) -> LRESULT {
     let cd = &*(lp as *const NMLVCUSTOMDRAW);
     let list = cd.nmcd.hdr.hwndFrom;
@@ -197,7 +193,11 @@ pub(super) unsafe fn draw(lp: LPARAM) -> LRESULT {
     let mut cr: RECT = std::mem::zeroed();
     GetClientRect(list, &mut cr);
     let pal = crate::ui::pal();
-    let [_, f_body, f_small, _] = fonts();
+    let compact = look::COMPACT && EDIT.get().is_null();
+    let (f_body, f_small) = if compact { ui::list_fonts() } else {
+        let [_, body, small, _] = fonts();
+        (body as isize, small as isize)
+    };
     match cd.nmcd.dwDrawStage {
         CDDS_PREPAINT => (CDRF_NOTIFYITEMDRAW | CDRF_NOTIFYPOSTPAINT) as isize,
         CDDS_POSTPAINT => {
@@ -227,11 +227,11 @@ pub(super) unsafe fn draw(lp: LPARAM) -> LRESULT {
             let row = ITEMS.with(|c| {
                 let v = c.try_borrow().ok()?;
                 let it = v.get(i)?;
-                let fetch = (it.icon < 0).then(|| (it.orig.clone(), it.dir));
-                let name = it.orig.file_name().map_or_else(|| it.orig.to_string_lossy().into_owned(), |n| n.to_string_lossy().into_owned());
-                Some((name, it.orig.parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(), it.deleted, it.size, it.icon, fetch))
+                let fetch = (it.icon < 0 && !(compact && it.dir)).then(|| (it.orig.clone(), it.dir));
+                let name = it.display_name().into_owned();
+                Some((name, it.orig.parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(), it.deleted, it.size, it.dir, it.icon, fetch))
             });
-            let Some((name, from, deleted, size, mut icon, fetch)) = row else { return CDRF_DODEFAULT as isize };
+            let Some((name, from, deleted, size, directory, mut icon, fetch)) = row else { return CDRF_DODEFAULT as isize };
             if let Some((orig, dir)) = fetch {
                 icon = icon_of(&orig, dir);
                 ITEMS.with(|c| if let Ok(mut v) = c.try_borrow_mut() {
@@ -245,38 +245,51 @@ pub(super) unsafe fn draw(lp: LPARAM) -> LRESULT {
             let b = CreateSolidBrush(crate::ui::listbg());
             FillRect(dc, &rc(0, r.top, cr.right, r.bottom), b);
             DeleteObject(b as _);
-            let sel = put(list, LVM_GETITEMSTATE, i, LVIS_SELECTED as isize) as u32 & LVIS_SELECTED != 0;
-            let hot = crate::ui::row_hot() == i as isize;
-            let focus = GetFocus() == list;
-            let pill = rc(crate::ui::sc(6), r.top + crate::ui::sc(2), cr.right - crate::ui::sc(6), r.bottom - crate::ui::sc(2));
-            let bg = match (sel, focus) {
-                (true, true) => mix(crate::ui::listbg(), pal.accent, if hot { 0.26 } else { 0.20 }),
-                (true, false) => mix(crate::ui::listbg(), pal.text, 0.10),
-                _ if hot => mix(crate::ui::listbg(), pal.text, 0.055),
-                _ => crate::ui::listbg(),
-            };
-            if bg != crate::ui::listbg() { crate::ui::fill(dc, pill, bg, crate::ui::sc(10)); }
-            if sel { crate::ui::fill(dc, rc(pill.left, pill.top + crate::ui::sc(8), pill.left + crate::ui::sc(3), pill.bottom - crate::ui::sc(8)), if focus { pal.accent } else { pal.dim }, crate::ui::sc(3)); }
-            let cw: Vec<i32> = (0..4).map(|k| put(list, LVM_GETCOLUMNWIDTH, k, 0) as i32).collect();
-            let x: Vec<i32> = (0..4).map(|k| r.left + cw[..k].iter().sum::<i32>()).collect();
+            let cw = [0, 1, 2, 3].map(|k| put(list, LVM_GETCOLUMNWIDTH, k, 0) as i32);
+            let x = [r.left, r.left + cw[0], r.left + cw[0] + cw[1], r.left + cw[0] + cw[1] + cw[2]];
             let himl = put(list, LVM_GETIMAGELIST, LVSIL_SMALL as usize, 0);
             let (mut iw, mut ih) = (0, 0);
             ImageList_GetIconSize(himl as _, &mut iw, &mut ih);
-            if icon >= 0 {
-                let left = x[0] + crate::ui::sc(16);
-                let top = (r.top + r.bottom - ih) / 2;
-                if !crate::ui::look::COMPACT || !crate::ui::preferences::tint()
-                    || !crate::ui::tint::draw(himl as _, icon, dc, rc(left, top, left + iw, top + ih)) {
-                    ImageList_Draw(himl as _, icon, dc, left, top, ILD_TRANSPARENT);
-                }
-            }
+            let left = x[0] + ui::sc(if compact { look::ICON_X } else { 16 });
             SetBkMode(dc, TRANSPARENT as i32);
             let of = SelectObject(dc, f_body as _);
-            crate::ui::text(dc, &name, rc(x[0] + crate::ui::sc(16) + iw + crate::ui::sc(12), r.top, x[1] - crate::ui::sc(8), r.bottom), pal.text, DT_LEFT);
+            let label = if compact { ui::name_cell(r, x[1], iw) }
+                else { rc(left + iw + ui::sc(12), r.top, x[1] - ui::sc(8), r.bottom) };
+            let state = put(list, LVM_GETITEMSTATE, i, (LVIS_SELECTED | LVIS_FOCUSED) as isize) as u32;
+            let sel = state & LVIS_SELECTED != 0;
+            let hot = crate::ui::row_hot() == i as isize;
+            let focus = GetFocus() == list;
+            if compact {
+                let focused = focus && state & LVIS_FOCUSED != 0;
+                if sel || hot || focused {
+                    let mark = if ui::preferences::full_row_select() { ui::card_rect(r, cr) }
+                        else { ui::label_bounds(dc, &name, r, label, x[1]) };
+                    if sel || hot { ui::fill(dc, mark, if sel { pal.active } else { pal.hover }, 0); }
+                    if focused { ui::frame_mark(dc, mark); }
+                }
+            } else {
+                let pill = rc(ui::sc(6), r.top + ui::sc(2), cr.right - ui::sc(6), r.bottom - ui::sc(2));
+                let bg = match (sel, focus) {
+                    (true, true) => mix(ui::listbg(), pal.accent, if hot { 0.26 } else { 0.20 }),
+                    (true, false) => mix(ui::listbg(), pal.text, 0.10),
+                    _ if hot => mix(ui::listbg(), pal.text, 0.055),
+                    _ => ui::listbg(),
+                };
+                if bg != ui::listbg() { ui::fill(dc, pill, bg, ui::sc(10)); }
+                if sel { ui::fill(dc, rc(pill.left, pill.top + ui::sc(8), pill.left + ui::sc(3), pill.bottom - ui::sc(8)), if focus { pal.accent } else { pal.dim }, ui::sc(3)); }
+            }
+            let top = (r.top + r.bottom - ih) / 2;
+            if compact && directory {
+                ui::draw_folder_glyph(dc, left, top, iw, ih);
+            } else if icon >= 0 {
+                ui::draw_file_icon(himl, icon, dc, left, top, iw, ih);
+            }
+            ui::text(dc, &name, label, pal.text, DT_LEFT);
             SelectObject(dc, f_small as _);
-            let dim = if sel { mix(pal.dim, pal.text, 0.45) } else { pal.dim };
+            let dim = if sel && !compact { mix(pal.dim, pal.text, 0.45) } else { pal.dim };
             crate::ui::text(dc, &from, rc(x[1] + crate::ui::sc(10), r.top, x[2] - crate::ui::sc(8), r.bottom), dim, DT_LEFT | DT_PATH_ELLIPSIS);
-            crate::ui::text(dc, &crate::ui::friendly_date(deleted), rc(x[2] + crate::ui::sc(10), r.top, x[3] - crate::ui::sc(8), r.bottom), dim, DT_LEFT);
+            let date = if compact { crate::date_text(deleted) } else { ui::friendly_date(deleted) };
+            crate::ui::text(dc, &date, rc(x[2] + crate::ui::sc(10), r.top, x[3] - crate::ui::sc(8), r.bottom), dim, DT_LEFT);
             crate::ui::text(dc, &size_text(size), rc(x[3], r.top, x[3] + cw[3] - crate::ui::sc(14), r.bottom), dim, DT_RIGHT);
             SelectObject(dc, of);
             CDRF_SKIPDEFAULT as isize

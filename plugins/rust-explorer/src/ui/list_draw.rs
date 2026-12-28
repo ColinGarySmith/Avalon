@@ -234,7 +234,7 @@ fn detail_date(time: u64) -> String {
     if look::COMPACT { date_text(time) } else { friendly_date(time) }
 }
 
-unsafe fn frame_mark(dc: HDC, rect: RECT) {
+pub(crate) unsafe fn frame_mark(dc: HDC, rect: RECT) {
     let brush = CreateSolidBrush(if look::COMPACT { look::roles().outline } else { pal().accent });
     FrameRect(dc, &rect, brush);
     DeleteObject(brush);

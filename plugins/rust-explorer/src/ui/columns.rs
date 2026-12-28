@@ -56,12 +56,42 @@ pub(crate) fn column_widths(avail: i32, want: [i32; 3], min: [i32; 3], min_name:
     [name, rest[0], rest[1], rest[2]]
 }
 
-/// Name column takes what the other three leave, so the list never needs a horizontal scrollbar (Recycle Bin).
-pub unsafe fn fit_columns(list: HWND) {
-    let mut cr: RECT = std::mem::zeroed();
+/// Keep preferred widths in logical pixels, then fit them to the current pane.
+pub(crate) unsafe fn fit_bin_columns(list: HWND) {
+    let width = bin_client_width(list);
+    if width == 0 { return; }
+    let want = preferences::bin_columns();
+    let min = bin_metadata_min(want);
+    apply_widths(list, column_widths(width, want, min, bin_name_min(width)));
+}
+
+unsafe fn bin_client_width(list: HWND) -> i32 {
+    let mut cr = RECT::default();
     GetClientRect(list, &mut cr);
-    let rest: i32 = (1..4).map(|k| SendMessageW(list, LVM_GETCOLUMNWIDTH, k, 0) as i32).sum();
-    SendMessageW(list, LVM_SETCOLUMNWIDTH, 0, (cr.right - rest).max(sc(200)) as isize);
+    columns_right(cr.right)
+}
+
+fn bin_name_min(width: i32) -> i32 { sc(200).min(width * 2 / 5) }
+
+fn bin_metadata_min(want: [i32; 3]) -> [i32; 3] {
+    let floor = [96, 90, 56].map(sc);
+    std::array::from_fn(|i| want[i].min(floor[i]))
+}
+
+pub(crate) unsafe fn bin_resizable(list: HWND) -> bool {
+    let width = bin_client_width(list);
+    width > bin_name_min(width) + bin_metadata_min(preferences::bin_columns()).iter().sum::<i32>()
+}
+
+pub(crate) unsafe fn resize_bin_column(list: HWND, k: usize, target: i32) -> Option<[i32; 3]> {
+    let width = bin_client_width(list);
+    let [location, deleted, size] = bin_metadata_min(preferences::bin_columns());
+    let dims = [0, 1, 2, 3].map(|c| SendMessageW(list, LVM_GETCOLUMNWIDTH, c, 0) as i32);
+    let mins = [bin_name_min(width), location, deleted, size];
+    if dims.iter().zip(mins).any(|(&w, min)| w < min) { return None; }
+    let widths = resized(dims, mins, k, target)?;
+    apply_widths(list, widths);
+    Some([widths[1], widths[2], widths[3]])
 }
 
 /// The list's client width already excludes the scrollbar. Leave the margin between it and the last divider.
@@ -85,15 +115,20 @@ pub(crate) unsafe fn fit_browser_columns_w(list: HWND, client_width: i32) {
     let widths = if names_only() {
         [columns_right(client_width),0,0,0]
     } else { column_widths(columns_right(client_width), want, min, sc(200)) };
+    apply_widths(list, widths);
+}
+
+unsafe fn apply_widths(list: HWND, widths: [i32; 4]) {
     let cur: [i32; 4] = [0, 1, 2, 3].map(|k| SendMessageW(list, LVM_GETCOLUMNWIDTH, k, 0) as i32);
     if widths == cur { return; }
     // all changed widths at once, then one complete repaint: a drag or a folder-size arrival never paints a column
     // beside an old layout or leaves an old divider line behind (that looked like ghosting on fast moves)
-    SendMessageW(list, WM_SETREDRAW, 0, 0);
+    let visible = GetWindowLongW(list, GWL_STYLE) as u32 & WS_VISIBLE != 0;
+    if visible { SendMessageW(list, WM_SETREDRAW, 0, 0); }
     for k in 0..4 {
         if widths[k] != cur[k] { SendMessageW(list, LVM_SETCOLUMNWIDTH, k, widths[k] as isize); }
     }
-    SendMessageW(list, WM_SETREDRAW, 1, 0);
+    if visible { SendMessageW(list, WM_SETREDRAW, 1, 0); }
     let hdr = SendMessageW(list, LVM_GETHEADER, 0, 0) as HWND;
     if !hdr.is_null() { InvalidateRect(hdr, ptr::null(), 0); }
     InvalidateRect(list, ptr::null(), 0);

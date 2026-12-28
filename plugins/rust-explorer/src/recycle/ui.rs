@@ -10,8 +10,6 @@ use winrust_common::{t, tf};
 
 pub fn run() {
     unsafe {
-        BIN_SORT_COL.store(2, Relaxed); // the header's arrow: newest deletion first
-        BIN_SORT_ASC.store(false, Relaxed);
         let inst = GetModuleHandleW(ptr::null());
         let cls = w("RxBin");
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(window::proc), hInstance: inst, lpszClassName: cls.as_ptr(), hCursor: LoadCursorW(ptr::null_mut(), IDC_ARROW), hIcon: LoadIconW(inst, 1 as _), hbrBackground: CreateSolidBrush(crate::ui::pal().bg), ..std::mem::zeroed() });
@@ -53,8 +51,12 @@ pub(super) unsafe fn create(h: HWND) {
         c.cx = crate::ui::sc(width);
         put(list, LVM_INSERTCOLUMNW, i, &c as *const _ as isize);
     }
-    crate::ui::style_list(list);
+    if crate::ui::look::COMPACT && GetWindowLongW(h, GWL_STYLE) as u32 & WS_CHILD != 0 {
+        crate::ui::style_list_with_font(list, crate::ui::list_fonts().0);
+        SetWindowSubclass(list, Some(super::list_input::proc), 2, 0);
+    } else { crate::ui::style_list(list); }
     LIST.set(list);
+    crate::ui::install_column_header(list);
     // Embedded views use the browser's address/search field.
     if GetWindowLongW(h, GWL_STYLE) as u32 & WS_CHILD == 0 {
         let edit = CreateWindowExW(0, w("EDIT").as_ptr(), ptr::null(), WS_CHILD | WS_TABSTOP | ES_AUTOHSCROLL as u32, 0, 0, 0, 0, h, EDIT_ID as _, inst, ptr::null());
@@ -113,7 +115,12 @@ pub(super) unsafe fn apply(h: HWND) {
     none.stateMask = LVIS_SELECTED | LVIS_FOCUSED;
     put(lst, LVM_SETITEMSTATE, usize::MAX, &none as *const _ as isize); // rows moved: nothing stays selected
     put(lst, LVM_SETITEMCOUNT, n, 0);
-    if visible() { crate::ui::status_dirty(GetParent(h)); super::embedded::refresh_bar(); }
+    // Loading or filtering can add or remove the vertical scrollbar.
+    crate::ui::fit_bin_columns(lst);
+    if visible() {
+        crate::ui::status_dirty(GetParent(h));
+        super::embedded::refresh_bar();
+    }
     InvalidateRect(lst, ptr::null(), 0);
     InvalidateRect(h, ptr::null(), 0);
 }
@@ -233,7 +240,7 @@ pub(super) unsafe fn layout(h: HWND) {
     let (pad, top) = (if EDIT.get().is_null() { 0 } else { crate::ui::sc(12) }, crate::ui::sc(super::paint::header_height()));
     let list = LIST.get();
     MoveWindow(list, pad, top, (r.right - 2 * pad).max(0), (r.bottom - top - pad).max(0), 1);
-    crate::ui::fit_columns(list);
+    crate::ui::fit_bin_columns(list);
     if EDIT.get().is_null() { InvalidateRect(h, ptr::null(), 0); return; }
     let sr = search_rect(h);
     let eh = crate::ui::sc(if crate::ui::look::COMPACT { 18 } else { 20 });

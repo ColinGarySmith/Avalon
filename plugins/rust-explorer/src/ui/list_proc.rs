@@ -211,8 +211,11 @@ pub(crate) unsafe extern "system" fn list_sub(h: HWND, m: u32, wp: WPARAM, lp: L
                     it.cchTextMax = 128;
                     SendMessageW(hdr, HDM_GETITEMW, i, &mut it as *mut _ as isize);
                     let drives = ST.with(|s| s.try_borrow().is_ok_and(|s| this_pc(&s.dir))) && !searching();
-                    let sorted = !drives && SORT_COL.load(Relaxed) == i;
-                    let arrow = if !sorted { "" } else if SORT_ASC.load(Relaxed) { "  \u{2191}" } else { "  \u{2193}" };
+                    let sorted = if h == recycle::list_window() { Some(recycle::sort_order()) }
+                        else { (!drives).then(|| (SORT_COL.load(Relaxed), SORT_ASC.load(Relaxed))) };
+                    let direction = sorted.filter(|&(col, _)| col == i).map(|(_, asc)| asc);
+                    let sorted = direction.is_some();
+                    let arrow = match direction { None => "", Some(true) => "  \u{2191}", Some(false) => "  \u{2193}" };
                     let f = if look::COMPACT { list_fonts().1 as HFONT }
                         else { font(13, if sorted { 600 } else { 400 }, ui_face()) as HFONT };
                     let of = SelectObject(dc, f);

@@ -11,10 +11,12 @@ thread_local! {
     static ON: Cell<bool> = const { Cell::new(false) };
 }
 pub(crate) fn init() { ON.set(!desk() && cfg!(feature="shell-preview")); }
-pub(crate) fn enabled() -> bool { ON.get() }
+pub(crate) fn enabled() -> bool { ON.get() && !recycle::visible() }
 pub(crate) fn temporary(list: HWND) -> bool { !list.is_null() && TEMPORARY.get() == list }
 
 pub(crate) fn set(h: HWND, on: bool) {
+    // The Bin has its own Details list. Keep the underlying folder mode for when it closes.
+    if recycle::visible() { return; }
     TEMPORARY.set(std::ptr::null_mut());
     let list = ST.with_borrow(|s| s.list);
     if !list.is_null() { unsafe { dismiss(list); } }
@@ -27,13 +29,14 @@ pub(crate) fn set(h: HWND, on: bool) {
 pub(crate) enum Style { Quick, Held, Details }
 
 pub(crate) fn style() -> Style {
-    if enabled() { Style::Quick }
+    if recycle::visible() { Style::Details }
+    else if enabled() { Style::Quick }
     else if temporary(ST.with_borrow(|s| s.list)) { Style::Held }
     else { Style::Details }
 }
 
 pub(crate) fn restore(h: HWND, style: Style) {
-    if self::style() == style { return; }
+    if recycle::visible() || self::style() == style { return; }
     set(h,style == Style::Quick);
     if style == Style::Held { TEMPORARY.set(ST.with_borrow(|s| s.list)); }
 }

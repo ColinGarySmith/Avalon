@@ -68,11 +68,13 @@ pub(super) fn layout_with_toolbar(cw: i32, n: usize, command_ids: toolbar::Toolb
     let mut bin = Vec::new();
     let mut left = cmds.last().map_or(start, |r| r.right + sc(8));
     if recycle {
-        for width in [72, 132, 74, 114] {
-            let right = left + sc(width);
-            if right + sc(170) > search.left { break; }
+        let widths = if look::COMPACT { [bs; 4] } else { [72, 132, 74, 114].map(sc) };
+        let reserve = sc(if look::COMPACT { 110 } else { 170 });
+        for width in widths {
+            let right = left + width;
+            if right + reserve > search.left { break; }
             bin.push(rc(left, by0, right, by1));
-            left = right + sc(4);
+            left = right + gap;
         }
     }
     let pill = rc(left, by0, search.left - sc(8), by1);

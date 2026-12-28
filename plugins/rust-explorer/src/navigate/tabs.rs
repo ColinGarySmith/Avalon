@@ -3,10 +3,10 @@ use super::{cur_dir, tab_text};
 #[cfg(test)]
 use super::{col, put, w};
 
-pub(crate) use super::place::{save_tab_view, restore_rows, resume, refresh_view};
+pub(crate) use super::place::{save_tab_view, restore_rows, resume, refresh_view, restore_details_top};
 use super::place::leave_tab;
 #[cfg(test)]
-use super::place::{restore_tab_view, restore_details_top, restore_icon_y};
+use super::place::{restore_tab_view, restore_icon_y};
 
 fn load_tab(h: HWND, i: usize) -> bool {
     wm::NETWORK_NAV.bump();

@@ -75,6 +75,7 @@ pub(crate) enum TabScroll { DetailsTop(i32), IconY(i32) }
 #[derive(Clone, Default)]
 pub(crate) struct Place {
     pub(crate) cascade: Option<PathBuf>,
+    pub(crate) bin_focus: Option<PathBuf>,
     pub(crate) nav_style: Option<crate::menus::quicknav::hold::Style>,
     pub(crate) scroll: Option<TabScroll>,
     pub(crate) anchor: Option<String>,

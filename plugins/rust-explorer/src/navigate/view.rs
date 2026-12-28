@@ -4,7 +4,7 @@ use super::{cur_dir, put, this_pc};
 use super::w;
 
 pub(crate) fn toggle_view(h: HWND) {
-    if this_pc(&cur_dir()) && !ui::searching() { return; }
+    if recycle::visible() || this_pc(&cur_dir()) && !ui::searching() { return; }
     let on = ST.with_borrow_mut(|st| { st.thumbs = !st.thumbs; st.thumbs });
     THUMBS.store(on, Relaxed);
     let f = thumbs_marker();
@@ -42,6 +42,7 @@ pub(crate) unsafe fn replace_normal_imagelist(list: HWND, old: isize, w: i32, h:
 
 /// The thumbnail view at `size` logical pixels (one of THUMB_SIZES), remembered for the next windows.
 pub(crate) fn set_thumb_size(h: HWND, size: i32) {
+    if recycle::visible() { return; }
     let f = thumb_size_file();
     if let Some(d) = f.parent() { let _ = fs::create_dir_all(d); }
     let _ = fs::write(&f, size.to_string());
@@ -71,6 +72,7 @@ pub(crate) fn wheel_steps(rest: i32, delta: i32) -> (i32, i32) {
 /// Ctrl+wheel over the icons, as in Explorer: away from you is bigger. The desktop steps through its sizes; a folder goes
 /// from details to the small icons and then through the picture sizes, and back.
 pub(crate) fn zoom(h: HWND, delta: i32) {
+    if recycle::visible() { return; }
     static REST: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
     let (steps, rest) = wheel_steps(REST.load(Relaxed), delta);
     REST.store(rest, Relaxed);

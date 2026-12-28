@@ -2,16 +2,14 @@
 //! and restores / deletes by moving or removing the $R files, so it works without Explorer. It looks like the file
 //! manager: a painted header (bin icon, title, summary, search box, pill buttons) over a list whose rows are drawn by hand.
 #![allow(unsafe_op_in_unsafe_fn)] // Win32 calls throughout, as in main.rs
-
 mod embedded;
-pub(crate) use embedded::{bar_action, bar_enabled, bar_label, display, filter, filtering, first_frame, fit, focus_list, query, route_input, visible};
+mod list_input;
+pub(crate) use embedded::{bar_action, bar_enabled, bar_glyph, bar_label, display, filter, filtering, first_frame, fit, focus_list, list_window, query, refresh, restore_place, route_input, save_place, visible};
 mod paint;
 mod standalone;
 mod ui;
 mod window;
-// Sorting deleted items must never change the parent folder's column or direction.
-static BIN_SORT_COL: AtomicUsize = AtomicUsize::new(2);
-static BIN_SORT_ASC: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub(crate) use window::sort_order;
 pub(crate) use paint::{title, count};
 pub(crate) use ui::search_hint;
 pub use ui::run;

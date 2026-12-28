@@ -178,15 +178,17 @@ pub(super) fn load_rows(h: HWND, dir: PathBuf, seen: Option<std::time::SystemTim
     if !desk() {
         unsafe {
             let in_bin = dir == Path::new(BIN);
-            if in_bin { ShowWindow(main_list, SW_HIDE); ShowWindow(glist, SW_HIDE); }
-            else if grouped_icons { ShowWindow(main_list, SW_HIDE); ShowWindow(glist, SW_SHOW); }
-            else { ShowWindow(glist, SW_HIDE); ShowWindow(main_list, SW_SHOW); }
+            if !in_bin {
+                if grouped_icons { ShowWindow(main_list, SW_HIDE); ShowWindow(glist, SW_SHOW); }
+                else { ShowWindow(glist, SW_HIDE); ShowWindow(main_list, SW_SHOW); }
+            }
             recycle::display(h, in_bin);
             if !in_bin && old_active != list && GetFocus() == old_active { SetFocus(list); }
             let mut cr: RECT = std::mem::zeroed();
             GetClientRect(h, &mut cr);
             ui::layout_children(cr.right, cr.bottom);
-            if in_bin { recycle::focus_list(); }
+            // The bin is painted over the old view before it is hidden.
+            if in_bin { ShowWindow(main_list, SW_HIDE); ShowWindow(glist, SW_HIDE); recycle::focus_list(); }
         }
     }
     unsafe { SetWindowTextW(edit, w(&address_text(&dir)).as_ptr()) };

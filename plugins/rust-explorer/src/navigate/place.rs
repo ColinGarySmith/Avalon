@@ -28,8 +28,13 @@ pub(crate) fn save_tab_view() {
         ST.with_borrow(|st| st.rows.get(row as usize).filter(|r| !r.hdr).map(|r| r.name.clone()))
     } else { None };
     let nav_style = (cfg!(feature="shell-preview") && !desk() && !ST.with_borrow(|s| s.thumbs)).then(menus::quicknav::hold::style);
-    let cascade = menus::quicknav::hold::departing();
-    let place = Place { cascade, nav_style, scroll, anchor, selected: paths, query, scope: Some(ui::search_scope()) };
+    let cascade = menus::quicknav::hold::departing().or_else(|| {
+        let dir = cur_dir();
+        menus::quicknav::trail::preview().filter(|p| p != &dir && p.starts_with(&dir))
+    });
+    let place = if recycle::visible() { recycle::save_place() } else {
+        Place { cascade, nav_style, scroll, anchor, selected: paths, query, scope: Some(ui::search_scope()), ..Default::default() }
+    };
     ST.with_borrow_mut(|st| if let Some(tab) = st.tabs.get_mut(st.active) {
         tab.places.insert(tab.trail.pos, place);
     });
@@ -48,7 +53,7 @@ pub(super) fn leave_tab(h: HWND) {
     }
 }
 
-pub(super) fn restore_details_top(list: HWND, target: i32) {
+pub(crate) fn restore_details_top(list: HWND, target: i32) {
     let count = put(list, LVM_GETITEMCOUNT, 0, 0) as i32;
     if count <= 0 { return; }
     let current = put(list, LVM_GETTOPINDEX, 0, 0) as i32;
@@ -108,6 +113,7 @@ pub(crate) fn resume(h: HWND, i: usize) {
         let t = &mut st.tabs[i];
         (t.places.remove(&t.trail.pos).unwrap_or_default(), t.results.take())
     });
+    if recycle::visible() { unsafe { recycle::restore_place(place); } return; }
     if let Some(mode) = place.nav_style { menus::quicknav::hold::restore(h,mode); }
     if let Some(scope) = place.scope { ui::set_search_scope(scope); }
     if let Some(q) = place.query.as_deref() {
@@ -123,7 +129,8 @@ pub(crate) fn resume(h: HWND, i: usize) {
 }
 
 pub(crate) fn refresh_view(h: HWND) {
-    if desk() || recycle::visible() { reload(h); return; }
+    if recycle::visible() { unsafe { recycle::refresh(); } return; }
+    if desk() { reload(h); return; }
     let i = ST.with_borrow(|st| st.active);
     save_tab_view();
     if ui::searching() {

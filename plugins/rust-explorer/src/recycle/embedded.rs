@@ -6,14 +6,17 @@ use super::*;
 use windows_sys::Win32::{System::LibraryLoader::GetModuleHandleW, UI::{Input::KeyboardAndMouse::{GetFocus, SetFocus}, WindowsAndMessaging::*}};
 
 thread_local! {
+    static SAVED: RefCell<Option<crate::Place>> = const { RefCell::new(None) };
     static VIEW: Cell<HWND> = const { Cell::new(ptr::null_mut()) };
 }
 
 /// Paint the themed frame before returning to the message loop on direct launch.
 pub(crate) unsafe fn first_frame(win: HWND) {
-    use windows_sys::Win32::Graphics::Gdi::{RedrawWindow, RDW_INVALIDATE, RDW_UPDATENOW, RDW_FRAME, RDW_ALLCHILDREN};
-    RedrawWindow(win, ptr::null(), ptr::null_mut(), RDW_INVALIDATE | RDW_UPDATENOW | RDW_FRAME | RDW_ALLCHILDREN);
+    use windows_sys::Win32::Graphics::Gdi::{RedrawWindow, RDW_INVALIDATE, RDW_UPDATENOW, RDW_FRAME, RDW_ALLCHILDREN, RDW_NOERASE};
+    RedrawWindow(win, ptr::null(), ptr::null_mut(), RDW_INVALIDATE | RDW_UPDATENOW | RDW_FRAME | RDW_ALLCHILDREN | RDW_NOERASE);
 }
+
+pub(crate) fn list_window() -> HWND { LIST.get() }
 
 pub(crate) fn visible() -> bool {
     let view = VIEW.get();
@@ -24,6 +27,7 @@ pub(super) fn closed() { VIEW.set(ptr::null_mut()); }
 
 pub(crate) unsafe fn display(parent: HWND, show: bool) {
     let mut view = VIEW.get();
+    SAVED.set(None);
     if !show {
         if visible() {
             let focused = IsChild(view, GetFocus()) != 0;
@@ -52,12 +56,16 @@ pub(crate) unsafe fn display(parent: HWND, show: bool) {
         ui::apply(view);
         ui::reload(view);
     }
-    ShowWindow(view, SW_SHOWNA);
 }
 
 pub(crate) unsafe fn fit(x: i32, y: i32, width: i32, height: i32) {
-    if visible() {
-        SetWindowPos(VIEW.get(), HWND_TOP, x, y, width, height, SWP_NOACTIVATE | SWP_NOCOPYBITS);
+    let view = VIEW.get();
+    if view.is_null() || !crate::ST.with_borrow(|s| s.dir == Path::new(crate::BIN)) { return; }
+    let opening = !visible();
+    SetWindowPos(view, HWND_TOP, x, y, width, height, SWP_NOACTIVATE | SWP_NOCOPYBITS);
+    if opening {
+        ShowWindow(view, SW_SHOWNA);
+        first_frame(view);
     }
 }
 
@@ -78,8 +86,63 @@ pub(crate) fn query() -> Option<String> {
 
 pub(crate) unsafe fn filter(value: String) {
     if !visible() || QUERY.with_borrow(|q| *q == value) { return; }
+    SAVED.set(None);
     QUERY.set(value);
     ui::apply(VIEW.get());
+}
+
+pub(crate) fn save_place() -> crate::Place {
+    use windows_sys::Win32::UI::Controls::{LVM_GETTOPINDEX, LVM_GETNEXTITEM, LVNI_FOCUSED};
+    if let Some(place) = SAVED.with_borrow(Clone::clone) { return place; }
+    let list = LIST.get();
+    let top = crate::put(list, LVM_GETTOPINDEX, 0, 0) as i32;
+    let focus = crate::put(list, LVM_GETNEXTITEM, usize::MAX, LVNI_FOCUSED as isize);
+    let selected = ui::selected();
+    ITEMS.with_borrow(|rows| crate::Place {
+        query: query(),
+        selected: Some(selected.iter().filter_map(|&i| rows.get(i).map(|item| item.info.clone())).collect()),
+        scroll: Some(crate::TabScroll::DetailsTop(top)),
+        anchor: rows.get(top as usize).map(|item| item.info.to_string_lossy().into_owned()),
+        bin_focus: rows.get(focus as usize).map(|item| item.info.clone()),
+        ..Default::default()
+    })
+}
+
+pub(crate) unsafe fn refresh() {
+    let place = save_place();
+    SAVED.set(Some(place));
+    ui::reload(VIEW.get());
+}
+
+pub(crate) unsafe fn restore_place(place: crate::Place) {
+    QUERY.set(place.query.clone().unwrap_or_default());
+    ui::apply(VIEW.get());
+    SAVED.set(Some(place));
+    if !LOADING.get() { restore_loaded(); }
+    refresh_bar();
+}
+
+pub(super) unsafe fn restore_loaded() {
+    use windows_sys::Win32::UI::Controls::{LVM_SETITEMSTATE, LVITEMW, LVIS_SELECTED, LVIS_FOCUSED};
+    let Some(place) = SAVED.take() else { return };
+    let list = LIST.get();
+    ITEMS.with_borrow(|rows| {
+        let mut top = match place.scroll { Some(crate::TabScroll::DetailsTop(i)) => i, _ => 0 };
+        let mut paths = place.selected.unwrap_or_default();
+        paths.sort_unstable();
+        for (i, item) in rows.iter().enumerate() {
+            if place.anchor.as_ref().is_some_and(|path| item.info.as_os_str() == path.as_str()) { top = i as i32; }
+            let selected = paths.binary_search(&item.info).is_ok();
+            let focused = place.bin_focus.as_ref() == Some(&item.info);
+            if selected || focused {
+                let mut state: LVITEMW = std::mem::zeroed();
+                state.stateMask = LVIS_SELECTED | LVIS_FOCUSED;
+                state.state = if selected { LVIS_SELECTED } else { 0 } | if focused { LVIS_FOCUSED } else { 0 };
+                crate::put(list, LVM_SETITEMSTATE, i, &state as *const _ as isize);
+            }
+        }
+        crate::navigate::tabs::restore_details_top(list, top);
+    });
 }
 
 /// Leave the bin's own list in charge of Enter, Delete, Ctrl+A and search.
@@ -145,6 +208,7 @@ pub(super) unsafe fn refresh_bar() {
     }
 }
 
+pub(crate) fn bar_glyph(i: usize) -> &'static str { paint::glyph(ACTIONS[i]) }
 pub(crate) fn bar_label(i: usize) -> &'static str { paint::label(ACTIONS[i]) }
 
 pub(crate) fn bar_enabled(i: usize) -> bool { visible() && paint::enabled(ACTIONS[i]) }
