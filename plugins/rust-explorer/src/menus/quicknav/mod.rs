@@ -74,10 +74,10 @@ pub(crate) unsafe fn start(owner: HWND, list: HWND, i: usize) -> bool {
 use history::create;
 
 pub(crate) use width::resize;
-use width::origin;
+use width::root_edge;
 
 pub(crate) use transfer::wheel;
-pub(crate) use history::reopen;
+pub(crate) use history::{branch_target, reopen};
 
 // Dispatch only after releasing the panel state. Menu tracking and focus changes can destroy this child.
 enum Go { Return, Root(PathBuf), Folder(PathBuf), Command(PathBuf,u32,actions::Context,POINT) }
@@ -136,6 +136,7 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, wp: usize, lp: isize, _: usize
             drop(Box::from_raw(raw));
             return DefSubclassProc(w,msg,wp,lp);
         }
+        width::RESIZE_ROOT => { resize(w); return 0; }
         WM_NCHITTEST => return HTCLIENT as isize,
         WM_KILLFOCUS => {
             hover::cancel(w);

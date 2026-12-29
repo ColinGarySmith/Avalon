@@ -16,7 +16,7 @@ familiar as finding a file.
 *Quick Nav in a running preview with sample files. The highlights trace each
 path from the first folder to the current column.*
 
-[Download Pre-alpha 3](https://github.com/ColinGarySmith/Avalon/releases/tag/v0.1.0-pre-alpha.3) · [Build and run](#build-and-run-alongside-windows-explorer) · [Try Quick Nav](#try-quick-nav) · [Test results](#test-results) · [Give feedback](#give-feedback)
+[Download Pre-alpha 4](https://github.com/ColinGarySmith/Avalon/releases/tag/v0.1.0-pre-alpha.4) · [Build and run](#build-and-run-alongside-windows-explorer) · [Try Quick Nav](#try-quick-nav) · [Test results](#test-results) · [Give feedback](#give-feedback)
 
 > [!WARNING]
 > **Keep Windows Explorer running as your shell.** Development is continuous
@@ -51,7 +51,7 @@ previous test results and the Windows components Avalon still calls.
 
 ## Download and try the preview
 
-Download the [Windows x64 ZIP](https://github.com/ColinGarySmith/Avalon/releases/tag/v0.1.0-pre-alpha.3), extract it and open **Avalon Explorer.exe**. To try the taskbar and Start menu, open **Avalon Taskbar Preview.exe**. Right-click an empty part of the bar and choose **Close preview** when you're done. Leave Windows Explorer running as your shell. The ZIP includes launch instructions, license notices and a separate download checksum on the release page.
+Download the [Windows x64 ZIP](https://github.com/ColinGarySmith/Avalon/releases/tag/v0.1.0-pre-alpha.4), extract it and open **Avalon Explorer.exe**. To try the taskbar and Start menu, open **Avalon Taskbar Preview.exe**. Right-click an empty part of the bar and choose **Close preview** when you're done. Leave Windows Explorer running as your shell. The ZIP includes launch instructions, license notices and a separate download checksum on the release page.
 
 ## Build and run alongside Windows Explorer
 
@@ -144,7 +144,7 @@ highlighted paths. A plain drag between different drives or SMB shares normally
 
 ## Test results
 
-**877 passed, 0 failed, 14 opt-in tests excluded from the default run** on Windows x64 for [Pre-alpha 3](https://github.com/ColinGarySmith/Avalon/releases/tag/v0.1.0-pre-alpha.3).
+**877 passed, 0 failed, 14 opt-in tests excluded from the default run** on Windows x64 for [Pre-alpha 4](https://github.com/ColinGarySmith/Avalon/releases/tag/v0.1.0-pre-alpha.4).
 These counts cover the two preview packages with `shell-preview` enabled.
 The other WinRust workspace packages have separate tests.
 
@@ -162,6 +162,14 @@ hardware or a particular Windows shell configuration.
 ```powershell
 cargo test --locked -p rust-explorer -p topbar --features rust-explorer/shell-preview,topbar/shell-preview -- --test-threads=1
 ```
+
+### Pre-alpha 4 checks alongside Windows Explorer
+
+- **Start and launch.** The Open Avalon shortcut launched the local preview. The packaged taskbar's This PC command opened Avalon. Both Start menus read the same per-user Start Menu folder. Back stepped through a nested Apps branch before leaving Start.
+- **Quick Nav.** The icon next to Refresh opened Details for the current folder and restored its columns on the second click. The first divider resized independently and remembered its width. The return trip passed across tabs and both split panes.
+- **File workflows.** The first-use QA pass verified SMB-to-C: copy and local deletion, merge and undo, ZIP and 7z Unicode extraction, and browsing and scrolling WinSxS with 14,739 entries. Grouped Small icons in Downloads stayed intact during the hover test.
+
+The taskbar's main Start menu now uses the same physical shortcut folder as Explorer's Start row. Edit the shortcuts and categories there to update both menus. The taskbar's former separate category overrides no longer control the main menu.
 
 ### Recycle Bin and dual-pane regression test
 

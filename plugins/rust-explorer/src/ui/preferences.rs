@@ -4,6 +4,7 @@ use super::*;
 struct Preferences {
     toolbar: toolbar::Toolbar,
     nav_width: i32,
+    nav_root_width: i32,
     show_hidden: bool,
     hover_ms: u32,
     action_column: bool,
@@ -26,7 +27,7 @@ fn file() -> Option<PathBuf> {
 }
 
 fn read() -> Preferences {
-    let mut p = Preferences { toolbar: toolbar::Toolbar::default(), amounts: [50; 6], nav_width: 212, show_hidden: false, hover_ms: 0, action_column: false, full_row_select: !look::COMPACT, columns: [0; 3], bin_columns: [340, 170, 110], bin_sort: (2, false), hidden_nav: 0, theme: 0, levels: [100; 6] };
+    let mut p = Preferences { toolbar: toolbar::Toolbar::default(), amounts: [50; 6], nav_width: 212, nav_root_width: 239, show_hidden: false, hover_ms: 0, action_column: false, full_row_select: !look::COMPACT, columns: [0; 3], bin_columns: [340, 170, 110], bin_sort: (2, false), hidden_nav: 0, theme: 0, levels: [100; 6] };
     if let Some(text) = file().and_then(|f| std::fs::read_to_string(f).ok()) {
         // A legacy global switch supplies defaults until per-palette values are saved.
         if text.lines().filter_map(|line| line.split_once('=')).any(|(k,v)| k.trim() == "tint_icons" && v.trim() == "false") {
@@ -36,6 +37,7 @@ fn read() -> Preferences {
             match key.trim() {
                 "toolbar" => p.toolbar = toolbar::Toolbar::parse(value),
                 "quick_nav_width" => p.nav_width = value.trim().parse::<i32>().unwrap_or(212).clamp(128, 800),
+                "quick_nav_root_width" => p.nav_root_width = value.trim().parse::<i32>().unwrap_or(239).clamp(99, 800),
                 "show_hidden" => p.show_hidden = value.trim()=="true",
                 "quick_nav_hover_ms" => p.hover_ms = value.trim().parse::<u32>().unwrap_or(0).min(5000),
                 "action_column" => p.action_column = value.trim() == "true",
@@ -79,7 +81,7 @@ fn update(edit: impl FnOnce(&mut Preferences)) {
         let (sort, ascending) = p.bin_sort;
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
-            let _ = std::fs::write(&path, format!("toolbar = {}\nicon_tint = {}\nquick_nav_width = {}\nshow_hidden = {}\nquick_nav_hover_ms = {}\naction_column = {}\nfull_row_select = {}\ndetail_columns = {a}, {b}, {c}\nbin_columns = {location}, {deleted}, {size}\nbin_sort = {sort}, {ascending}\nhidden_nav = {}\ntheme = {}\nintensity = {}\n", p.toolbar.encode(), p.amounts.map(|v| v.to_string()).join(", "), p.nav_width, p.show_hidden, p.hover_ms, p.action_column, p.full_row_select, p.hidden_nav, winrust_common::style::phosphor::NAMES[p.theme], p.levels.map(|level| level.to_string()).join(", ")));
+            let _ = std::fs::write(&path, format!("toolbar = {}\nicon_tint = {}\nquick_nav_width = {}\nquick_nav_root_width = {}\nshow_hidden = {}\nquick_nav_hover_ms = {}\naction_column = {}\nfull_row_select = {}\ndetail_columns = {a}, {b}, {c}\nbin_columns = {location}, {deleted}, {size}\nbin_sort = {sort}, {ascending}\nhidden_nav = {}\ntheme = {}\nintensity = {}\n", p.toolbar.encode(), p.amounts.map(|v| v.to_string()).join(", "), p.nav_width, p.nav_root_width, p.show_hidden, p.hover_ms, p.action_column, p.full_row_select, p.hidden_nav, winrust_common::style::phosphor::NAMES[p.theme], p.levels.map(|level| level.to_string()).join(", ")));
         }
     }
 }
@@ -93,6 +95,8 @@ pub(crate) fn toggle_hidden(h: HWND) {
 }
 pub(crate) fn nav_width() -> i32 { PREFS.get().nav_width }
 pub(crate) fn save_nav_width(width: i32) { update(|p| p.nav_width = width); }
+pub(crate) fn nav_root_width() -> i32 { PREFS.get().nav_root_width }
+pub(crate) fn save_nav_root_width(width: i32) { update(|p| p.nav_root_width = width); }
 pub(crate) fn hover_ms() -> u32 { PREFS.get().hover_ms }
 pub(crate) fn set_hover_ms(ms: u32) { update(|p| p.hover_ms = ms); }
 pub(crate) fn action_column() -> bool { look::COMPACT && PREFS.get().action_column }

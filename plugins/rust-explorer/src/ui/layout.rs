@@ -5,7 +5,7 @@ use windows_sys::Win32::{UI::Input::KeyboardAndMouse::{GetFocus}};
 
 // ---------- layout and hit testing ----------
 
-pub(crate) struct Layout { pub(crate) tabs: Vec<RECT>, pub(crate) close: Vec<RECT>, pub(crate) plus: RECT, pub(crate) back: RECT, pub(crate) fwd: RECT, pub(crate) up: RECT, pub(crate) reload: RECT, pub(crate) new: RECT, pub(crate) pill: RECT, pub(crate) search: RECT, pub(crate) view: RECT, pub(crate) dual: RECT, pub(crate) side: RECT, pub(crate) more: RECT, pub(crate) command_ids: toolbar::Toolbar, pub(crate) bin: Vec<RECT>, pub(crate) cmds: Vec<RECT> }
+pub(crate) struct Layout { pub(crate) tabs: Vec<RECT>, pub(crate) close: Vec<RECT>, pub(crate) plus: RECT, pub(crate) back: RECT, pub(crate) fwd: RECT, pub(crate) up: RECT, pub(crate) reload: RECT, pub(crate) new: RECT, pub(crate) pill: RECT, pub(crate) search: RECT, pub(crate) view: RECT, pub(crate) quick_nav: RECT, pub(crate) dual: RECT, pub(crate) side: RECT, pub(crate) more: RECT, pub(crate) command_ids: toolbar::Toolbar, pub(crate) bin: Vec<RECT>, pub(crate) cmds: Vec<RECT> }
 
 pub(crate) fn rc(l: i32, t: i32, r: i32, b: i32) -> RECT { RECT { left: l, top: t, right: r, bottom: b } }
 
@@ -45,8 +45,11 @@ pub(super) fn layout_with_toolbar(cw: i32, n: usize, command_ids: toolbar::Toolb
     let px = tabs.last().map_or(sc(12), |t| t.right + sc(4));
     let plus = rc(px, ty0 + sc(2), px + sc(26), ty1 - sc(2));
     let (by0, by1, bs) = if look::COMPACT { (sc(29), sc(56), sc(27)) } else { (sc(44), sc(80), sc(36)) };
+    let recycle = crate::recycle::visible();
+    let show_quick_nav = look::COMPACT && !recycle;
     // At the splitter minimum, preserve an editable address without dropping navigation.
-    let (pad, gap, bs) = if cw < sc(445) { (sc(6), 0, sc(22)) } else { (sc(12), sc(4), bs) };
+    let (pad, gap, bs) = if cw < sc(445) && show_quick_nav { (sc(4), 0, sc(20)) }
+        else if cw < sc(445) { (sc(6), 0, sc(22)) } else { (sc(12), sc(4), bs) };
     let btn = |i: i32| rc(pad + i * (bs + gap), by0, pad + i * (bs + gap) + bs, by1);
     let more = rc(cw - pad - bs, by0, cw - pad, by1);
     let before = |r: RECT| rc(r.left - gap - bs, by0, r.left - gap, by1);
@@ -55,11 +58,12 @@ pub(super) fn layout_with_toolbar(cw: i32, n: usize, command_ids: toolbar::Toolb
     let view = before(dual);
     let search = before(view);
     let reload = btn(3);
+    let quick_nav = if show_quick_nav { btn(4) } else { RECT::default() };
+    let navigation_end = reload.right.max(quick_nav.right);
     let (can_new, drives) = ST.with(|s| s.try_borrow().map_or((false, false), |s| (can_create(&s.dir), this_pc(&s.dir))));
-    let recycle = crate::recycle::visible();
-    let show_new = can_new && !recycle && search.left - reload.right >= new_button_w() + sc(138);
-    let new = if show_new { let l = reload.right + sc(6); rc(l, by0, l + new_button_w(), by1) } else { rc(0, 0, 0, 0) };
-    let start = if show_new { new.right } else { reload.right } + sc(8);
+    let show_new = can_new && !recycle && search.left - navigation_end >= new_button_w() + sc(138);
+    let new = if show_new { let l = navigation_end + sc(6); rc(l, by0, l + new_button_w(), by1) } else { rc(0, 0, 0, 0) };
+    let start = if show_new { new.right } else { navigation_end } + sc(8);
     // command buttons only while the address pill keeps a usable width
     let cmds: Vec<RECT> = if cw >= sc(900) && !drives && !recycle {
         (0..(command_ids.visible().len() as i32).min(if cw >= sc(980) { 7 } else { 5 })).map(|i| { let l = start + i * (bs + sc(4)); rc(l, by0, l + bs, by1) }).collect()
@@ -78,7 +82,7 @@ pub(super) fn layout_with_toolbar(cw: i32, n: usize, command_ids: toolbar::Toolb
         }
     }
     let pill = rc(left, by0, search.left - sc(8), by1);
-    Layout { tabs, close, plus, back: btn(0), fwd: btn(1), up: btn(2), reload, new, pill, search, view, dual, side, more, command_ids, bin, cmds }
+    Layout { tabs, close, plus, back: btn(0), fwd: btn(1), up: btn(2), reload, new, pill, search, view, quick_nav, dual, side, more, command_ids, bin, cmds }
 }
 
 pub(crate) fn inside(r: &RECT, x: i32, y: i32) -> bool { x >= r.left && x < r.right && y >= r.top && y < r.bottom }
@@ -161,6 +165,7 @@ pub unsafe fn clear_remote_tab_drag(_h: HWND) {
 pub(crate) const BIN_ACTION: i32 = 40;
 
 pub(crate) fn disabled(key: i32) -> bool {
+    if key == QUICK_NAV { return !crate::viewmode::quick_nav_available(); }
     if (BIN_ACTION..BIN_ACTION + 4).contains(&key) { return !crate::recycle::bar_enabled((key - BIN_ACTION) as usize); }
     crate::recycle::visible() && (matches!(key, NEW | SIDE | SCOPE) || (CMD..CMD_END).contains(&key))
 }
@@ -168,7 +173,7 @@ pub(crate) fn disabled(key: i32) -> bool {
 pub(crate) fn hit(l: &Layout, x: i32, y: i32) -> i32 {
     for (i, c) in l.close.iter().enumerate() { if inside(c, x, y) && (l.tabs.len() > 1 || crate::panes::embedded()) { return CLOSE + i as i32; } }
     for (i, t) in l.tabs.iter().enumerate() { if inside(t, x, y) { return TAB + i as i32; } }
-    for (k, r) in [(BACK, &l.back), (FWD, &l.fwd), (UP, &l.up), (RELOAD, &l.reload), (NEW, &l.new), (SEARCH, &l.search), (VIEW, &l.view), (DUAL, &l.dual), (SIDE, &l.side), (MORE, &l.more), (PLUS, &l.plus)] {
+    for (k, r) in [(BACK, &l.back), (FWD, &l.fwd), (UP, &l.up), (RELOAD, &l.reload), (NEW, &l.new), (SEARCH, &l.search), (VIEW, &l.view), (QUICK_NAV, &l.quick_nav), (DUAL, &l.dual), (SIDE, &l.side), (MORE, &l.more), (PLUS, &l.plus)] {
         if inside(r, x, y) { return k; }
     }
     if let Some(i) = l.bin.iter().position(|r| inside(r, x, y)) { return BIN_ACTION + i as i32; }

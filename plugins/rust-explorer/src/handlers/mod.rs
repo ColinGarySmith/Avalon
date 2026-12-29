@@ -139,13 +139,14 @@ pub(super) unsafe fn on_create(h: HWND) -> LRESULT {
 }
 
 pub(super) unsafe fn on_ui(h: HWND, wp: WPARAM, lp: LPARAM) -> LRESULT {
-        if matches!(wp,1 | 2 | 4..=7) { menus::quicknav::trail::close_overlay(); }
+        if matches!(wp,1 | 2 | 5..=7) { menus::quicknav::trail::close_overlay(); }
         match wp {
             1 => { let n = ST.with_borrow(|st| st.tabs.len()); if (lp as usize) < n { tab_select(h, lp as usize); } }
             2 if panes::embedded() && ST.with_borrow(|s| s.tabs.len()==1) => { PostMessageW(h,WM_CLOSE,0,0); }
             2 => tab_close_at(h, lp as usize),
             3 => menus::quicknav::trail::new_tab(h),
             31 => ui::preferences::toggle_hidden(h),
+            32 => viewmode::toggle_quick_nav(h),
             4 => nav(h, true),
             5 => nav(h, false),
             6 => { if let Some(p) = up_target(&cur_dir()) { load(h, p) } }

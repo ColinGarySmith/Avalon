@@ -21,6 +21,8 @@ pub(crate) fn tip_text(k: i32) -> &'static str {
         NEW => new_label(),
         SEARCH => t!("Поиск", "Search", ja: "検索", pt: "Pesquisar", zh: "搜索", es: "Buscar", de: "Suchen", fr: "Rechercher", tr: "Ara", tw: "搜尋", uk: "Пошук"),
         DUAL => viewmode::dual_title(),
+        QUICK_NAV if menus::quicknav::enabled() => viewmode::details_label(),
+        QUICK_NAV => "Quick Nav",
         MORE if crate::recycle::visible() => crate::recycle::title(),
         BIN_ACTION..=43 => crate::recycle::bar_label((k - BIN_ACTION) as usize),
         VIEW => viewmode::title(),
@@ -45,7 +47,7 @@ pub(crate) fn tip_text(k: i32) -> &'static str {
 pub(crate) fn key_rect(l: &Layout, k: i32) -> Option<RECT> {
     match k {
         BACK => Some(l.back), FWD => Some(l.fwd), UP => Some(l.up), RELOAD => Some(l.reload), NEW => Some(l.new),
-        SEARCH => Some(l.search), VIEW => Some(l.view), DUAL => Some(l.dual), BIN_ACTION..=43 => l.bin.get((k - BIN_ACTION) as usize).copied(), SIDE => Some(l.side), MORE => Some(l.more), PLUS => Some(l.plus),
+        SEARCH => Some(l.search), VIEW => Some(l.view), QUICK_NAV => Some(l.quick_nav), DUAL => Some(l.dual), BIN_ACTION..=43 => l.bin.get((k - BIN_ACTION) as usize).copied(), SIDE => Some(l.side), MORE => Some(l.more), PLUS => Some(l.plus),
         SCOPE => { let r = SCOPE_RECT.get(); (r.right > r.left).then_some(r) }
         k if (CMD..CMD_END).contains(&k) => l.command_ids.visible().iter().position(|&id| id == (k - CMD) as usize).and_then(|slot| l.cmds.get(slot).copied()),
         _ => None,

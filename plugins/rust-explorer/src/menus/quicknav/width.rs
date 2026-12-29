@@ -1,35 +1,62 @@
-//! Store one DPI-independent preference. Compression only affects the current layout.
+//! DPI-independent root and cascade widths. Compression only affects the current layout.
 use super::*;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{SetCapture, ReleaseCapture, TrackMouseEvent, TRACKMOUSEEVENT, TME_LEAVE};
+
+pub(super) const RESIZE_ROOT: u32 = WM_APP + 0x685;
 
 pub(crate) unsafe fn resize(w: HWND) {
     let mut r = RECT::default();
     GetClientRect(GetParent(w), &mut r);
     if r.right == 0 || r.bottom == 0 { return; }
-    let left = origin(r.right, ui::sc(239), ui::sc(99));
+    let mut data = 0;
+    if windows_sys::Win32::UI::Shell::GetWindowSubclass(w, Some(proc), 1, &mut data) == 0 { return; }
+    let preferred = (*(data as *const Nav)).sizing.root_width;
+    let left = origin(r.right, ui::sc(preferred), ui::sc(204));
     SetWindowPos(w, HWND_TOP, left, 0, r.right-left, r.bottom, SWP_NOACTIVATE);
 }
 
 // Keep the real folder list on the left so Ctrl/Shift, dragging and its scroll anchor stay native.
-pub(super) fn origin(w: i32, preferred: i32, min: i32) -> i32 { preferred.min((w/3).max(min)).min(w/2) }
+fn origin(w: i32, preferred: i32, reserve: i32) -> i32 {
+    preferred.min(w - reserve.min(w / 2))
+}
 
-struct Drag { start: i32, original: i32, displayed: i32 }
+pub(super) unsafe fn root_edge(list: HWND, overlay: HWND) -> i32 {
+    let mut r = RECT::default();
+    if !overlay.is_null() && GetWindowRect(overlay, &mut r) != 0 {
+        let mut pt = POINT { x: r.left, y: r.top };
+        ScreenToClient(list, &mut pt);
+        return pt.x;
+    }
+    GetClientRect(list, &mut r);
+    origin(r.right, ui::sc(ui::preferences::nav_root_width()), ui::sc(204))
+}
+
+struct Drag { start: i32, original: i32, displayed: i32, root: bool }
 
 impl Drag {
     fn width(&self, x: i32, scale: f32) -> i32 {
         if x == self.start { return self.original; }
-        ((self.displayed + x-self.start) as f32 / scale).round().clamp(128.,800.) as i32
+        let minimum = if self.root { 99. } else { 128. };
+        ((self.displayed + x-self.start) as f32 / scale).round().clamp(minimum,800.) as i32
+    }
+
+    unsafe fn x(&self, w: HWND, x: i32) -> i32 {
+        // The root divider moves the overlay itself, so use a stable origin.
+        let mut at = POINT { x, y: 0 };
+        if self.root { ClientToScreen(w, &mut at); }
+        at.x
     }
 }
 
 pub(super) struct Sizing {
     pub width: i32,
+    root_width: i32,
     drag: Option<Drag>,
     hint: Option<(usize,usize)>,
 }
 
 impl Sizing {
-    pub fn new() -> Self { Self { width: ui::preferences::nav_width(), drag: None, hint: None } }
+    pub fn new() -> Self { Self { width: ui::preferences::nav_width(), root_width: ui::preferences::nav_root_width(), drag: None, hint: None } }
 
     pub unsafe fn clear(&mut self,w:HWND) {
         if self.hint.take().is_some() { ui::hide_tip(w); }
@@ -83,20 +110,37 @@ pub(super) unsafe fn handle(w:HWND,msg:u32,wp:usize,lp:isize,s:&mut Nav,r:RECT) 
     if let Some(drag) = &s.sizing.drag {
         match msg {
             WM_MOUSEMOVE | WM_LBUTTONUP => {
-                s.sizing.width = drag.width(x,ui::scale());
-                InvalidateRect(w,null(),0);
+                let root = drag.root;
+                let width = drag.width(drag.x(w, x), ui::scale());
+                let changed = width != drag.original;
+                if root {
+                    if width != s.sizing.root_width {
+                        s.sizing.root_width = width;
+                        PostMessageW(w, RESIZE_ROOT, 0, 0);
+                    }
+                } else {
+                    s.sizing.width = width;
+                    InvalidateRect(w,null(),0);
+                }
                 if msg==WM_LBUTTONUP {
-                    let changed = s.sizing.width != drag.original;
                     s.sizing.drag = None;
-                    if changed { ui::preferences::save_nav_width(s.sizing.width); }
+                    if changed {
+                        if root { ui::preferences::save_nav_root_width(width); }
+                        else { ui::preferences::save_nav_width(width); }
+                    }
                     ReleaseCapture();
                 }
                 return true;
             }
             WM_CANCELMODE | WM_CAPTURECHANGED | WM_KEYDOWN => {
-                s.sizing.width = drag.original;
+                if drag.root {
+                    s.sizing.root_width = drag.original;
+                    PostMessageW(w, RESIZE_ROOT, 0, 0);
+                } else {
+                    s.sizing.width = drag.original;
+                    InvalidateRect(w,null(),0);
+                }
                 s.sizing.drag = None;
-                InvalidateRect(w,null(),0);
                 if msg!=WM_CAPTURECHANGED { ReleaseCapture(); }
                 return true;
             }
@@ -110,16 +154,22 @@ pub(super) unsafe fn handle(w:HWND,msg:u32,wp:usize,lp:isize,s:&mut Nav,r:RECT) 
             let mut pt = POINT::default();
             GetCursorPos(&mut pt);
             ScreenToClient(w,&mut pt);
-            if s.divider(r,pt.x).is_some() { cursor(); return true; }
+            if (0..ui::sc(5)).contains(&pt.x) || s.divider(r,pt.x).is_some() { cursor(); return true; }
         }
         WM_MOUSEMOVE | WM_LBUTTONDOWN => {
-            if let Some(displayed) = s.divider(r,x) {
+            let root = (0..ui::sc(5)).contains(&x);
+            let displayed = if root { Some(root_edge(s.list, w)) } else { s.divider(r,x) };
+            if let Some(displayed) = displayed {
                 hover::cancel(w);
+                if root { hover::cancel(s.list); }
                 s.sizing.clear(w);
                 s.down = None;
                 cursor();
                 if msg==WM_LBUTTONDOWN {
-                    s.sizing.drag = Some(Drag {start:x,original:s.sizing.width,displayed});
+                    let original = if root { s.sizing.root_width } else { s.sizing.width };
+                    let mut drag = Drag { start: x, original, displayed, root };
+                    drag.start = drag.x(w, x);
+                    s.sizing.drag = Some(drag);
                     SetCapture(w);
                 }
                 return true;
@@ -155,7 +205,7 @@ pub(super) unsafe fn handle(w:HWND,msg:u32,wp:usize,lp:isize,s:&mut Nav,r:RECT) 
 
 #[test]
 fn drag_uses_displayed_pixels_but_saves_logical_width() {
-    let d = Drag {start:300, original:320, displayed:240};
+    let d = Drag {start:300, original:320, displayed:240, root:false};
     assert_eq!(d.width(300,1.5),320);
     assert_eq!(d.width(420,1.5),240);
     assert_eq!(d.width(0,1.),128);

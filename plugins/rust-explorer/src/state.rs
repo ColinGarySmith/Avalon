@@ -89,15 +89,17 @@ pub(crate) struct Tab {
     pub(crate) trail: Hist,
     pub(crate) places: std::collections::HashMap<usize, Place>,
     pub(crate) results: Option<(Vec<Row>, String)>,
+    pub(crate) quick_nav_return: Option<crate::menus::quicknav::hold::ReturnView>,
 }
 impl Tab {
     pub(crate) fn new(dir: PathBuf) -> Self {
         let mut trail = Hist::default();
         if !dir.as_os_str().is_empty() { trail.visit(dir.clone()); }
-        Self { dir, trail, places: Default::default(), results: None }
+        Self { dir, trail, places: Default::default(), results: None, quick_nav_return: None }
     }
 
     pub(crate) fn set_dir(&mut self, dir: PathBuf) {
+        if self.dir != dir { self.quick_nav_return = None; }
         if self.dir != dir && !NAV.load(Relaxed) {
             self.places.retain(|&pos, _| pos <= self.trail.pos);
             self.trail.visit(dir.clone());

@@ -332,6 +332,11 @@ mod tip_tests {
         assert_eq!(box_of(key_rect(&l, NEW)), box_of(Some(l.new)));
         assert_eq!(box_of(key_rect(&l, DUAL)), box_of(Some(l.dual)));
         assert_eq!(hit(&l, l.dual.left, l.dual.top), DUAL);
+        if look::COMPACT {
+            assert_eq!(box_of(key_rect(&l, QUICK_NAV)), box_of(Some(l.quick_nav)));
+            assert_eq!(hit(&l, l.quick_nav.left, l.quick_nav.top), QUICK_NAV);
+            assert!(l.reload.right <= l.quick_nav.left && l.quick_nav.right <= l.new.left);
+        }
         assert_eq!(box_of(key_rect(&l, MORE)), box_of(Some(l.more)));
         assert_eq!(box_of(key_rect(&l, CMD + 2)), box_of(l.cmds.first().copied()));
         assert_eq!(box_of(key_rect(&l, CMD + 1)), None, "hidden Copy has no tooltip target");

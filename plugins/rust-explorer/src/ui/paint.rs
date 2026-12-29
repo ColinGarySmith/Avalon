@@ -139,11 +139,12 @@ pub(crate) unsafe fn paint_chrome(hwnd: HWND) {
 
     // toolbar buttons
     SelectObject(dc, f_glyph);
-    for (k, r, g, enabled) in [(BACK, l.back, "\u{E72B}", can_back), (FWD, l.fwd, "\u{E72A}", can_fwd), (UP, l.up, "\u{E74A}", true), (RELOAD, l.reload, "\u{E72C}", true), (SEARCH, l.search, "\u{E721}", true), (VIEW, l.view, if crate::recycle::visible() { "\u{EA37}" } else if thumbs { "\u{E80A}" } else { "\u{E8FD}" }, true), (MORE, l.more, "\u{E712}", true)] {
+    for (k, r, g, enabled) in [(BACK, l.back, "\u{E72B}", can_back || menus::quicknav::trail::can_back_in_start()), (FWD, l.fwd, "\u{E72A}", can_fwd), (UP, l.up, "\u{E74A}", true), (RELOAD, l.reload, "\u{E72C}", true), (SEARCH, l.search, "\u{E721}", true), (VIEW, l.view, if crate::recycle::visible() { "\u{EA37}" } else if thumbs { "\u{E80A}" } else { "\u{E8FD}" }, true), (MORE, l.more, "\u{E712}", true)] {
         let enabled = enabled && !disabled(k);
         if enabled { glow(dc, k, r, pal().bg, pal().hover, sc(8), hot == k); }
         text(dc, g, r, if enabled { pal().text } else { off() }, DT_CENTER);
     }
+    if l.quick_nav.right > l.quick_nav.left { super::quick_nav_button::paint(dc, l.quick_nav, hot); }
     // the details pane toggle: lit while the pane is shown
     let split = crate::panes::enabled();
     let base = if split { mix(pal().bg, pal().accent, 0.16) } else { pal().bg };

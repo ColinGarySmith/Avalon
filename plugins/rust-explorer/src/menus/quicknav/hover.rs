@@ -60,9 +60,7 @@ pub(crate) unsafe fn root(w: HWND,msg:u32,wp:usize,lp:isize) -> bool {
         WM_MOUSEMOVE if wp & 0x1f == 0 && ui::preferences::hover_ms()!=0 => {
             let pt = POINT { x: lp as i16 as i32, y:(lp>>16) as i16 as i32 };
             let child = GetDlgItem(w,ID);
-            let mut rect = RECT::default();
-            GetClientRect(w,&mut rect);
-            let item = root_item(w,pt).filter(|_| pt.x < origin(rect.right,ui::sc(239),ui::sc(99)));
+            let item = root_item(w,pt).filter(|_| pt.x < root_edge(w, child));
             arm(w,pt,item,!child.is_null());
         }
         WM_TIMER if wp==TIMER => {

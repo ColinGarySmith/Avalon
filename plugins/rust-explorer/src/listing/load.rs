@@ -106,6 +106,7 @@ unsafe fn insert_icon_groups(list: HWND, specs: &[(String, i32)], present: [bool
             put(list, LVM_INSERTITEMW, 0, &it as *const _ as isize);
         }
         put(list, WM_SETREDRAW, 1, 0);
+        small_columns(list);
         ui::fit_group_metrics(list); // every heading row (folded or not) is one ROW_H tall
     }
 }

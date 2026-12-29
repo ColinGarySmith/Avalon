@@ -30,7 +30,7 @@ pub(crate) fn save_tab_view() {
     let nav_style = (cfg!(feature="shell-preview") && !desk() && !ST.with_borrow(|s| s.thumbs)).then(menus::quicknav::hold::style);
     let cascade = menus::quicknav::hold::departing().or_else(|| {
         let dir = cur_dir();
-        menus::quicknav::trail::preview().filter(|p| p != &dir && p.starts_with(&dir))
+        menus::quicknav::branch_target().filter(|p| p != &dir && (p.starts_with(&dir) || this_pc(&dir)))
     });
     let place = if recycle::visible() { recycle::save_place() } else {
         Place { cascade, nav_style, scroll, anchor, selected: paths, query, scope: Some(ui::search_scope()), ..Default::default() }

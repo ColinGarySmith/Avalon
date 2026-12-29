@@ -1,12 +1,26 @@
 //! Rebuild a provisional branch one level at a time, using the existing asynchronous reader.
 use super::*;
 
+pub(crate) fn branch_target() -> Option<PathBuf> {
+    let list = ST.with_borrow(|s| s.list);
+    let overlay = unsafe { GetDlgItem(list, ID) };
+    let mut raw = 0;
+    if overlay.is_null() || unsafe { windows_sys::Win32::UI::Shell::GetWindowSubclass(overlay, Some(proc), 1, &mut raw) } == 0 {
+        return None;
+    }
+    unsafe { (*(raw as *const Nav)).cols.last().map(|col| col.path.clone()) }
+}
+
 pub(crate) unsafe fn reopen(h:HWND,target:PathBuf) {
     if !enabled() { return; }
     let Some((list,i))=ST.with_borrow(|s| {
-        let first=target.strip_prefix(&s.dir).ok()?.iter().next()?;
-        let i=s.rows.iter().position(|row| !row.hdr && std::ffi::OsStr::new(&row.name)==first)?;
-        Some((s.list,i))
+        let i = if this_pc(&s.dir) {
+            s.rows.iter().position(|row| target.starts_with(Path::new(&row.name)))?
+        } else {
+            let first = target.strip_prefix(&s.dir).ok()?.iter().next()?;
+            s.rows.iter().position(|row| !row.hdr && std::ffi::OsStr::new(&row.name) == first)?
+        };
+        Some((s.list, i))
     }) else {return};
     SendMessageW(list,LVM_ENSUREVISIBLE,i,0);
     if !create(h,list,i,true) { return; }
@@ -23,11 +37,14 @@ pub(super) unsafe fn advance(w:HWND,nav:&mut Nav,r:RECT) {
     let Some(col)=nav.cols.last_mut() else {return};
     let Body::Folder(items)=&col.body else {return};
     let Some(part)=dest.strip_prefix(&col.path).ok().and_then(|p|p.iter().next()) else {return};
-    let Some(i)=items.iter().position(|item|item.name==part && (item.folder || jobs::is_archive(Path::new(&item.name)))) else {return};
-    let path=col.path.join(part);
-    col.reveal(i,page);
-    nav.append(w,path,true);
-    nav.resume=Some(dest);
+    let path = col.path.join(part);
+    let Some(i) = items.iter().position(|item| item.name == part
+        && (path == dest || item.folder || jobs::is_archive(Path::new(&item.name)))) else { return };
+    let folder = items[i].folder;
+    col.reveal(i, page);
+    let remaining = path != dest;
+    nav.append(w, path, folder);
+    if remaining { nav.resume = Some(dest); }
 }
 
 pub(super) unsafe fn create(owner: HWND, list: HWND, i: usize, focus: bool) -> bool {

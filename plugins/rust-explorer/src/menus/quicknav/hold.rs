@@ -41,6 +41,46 @@ pub(crate) fn restore(h: HWND, style: Style) {
     if style == Style::Held { TEMPORARY.set(ST.with_borrow(|s| s.list)); }
 }
 
+pub(crate) enum ReturnView {
+    PreviousFolder,
+    SameFolder(PathBuf),
+}
+
+pub(crate) fn toggle_folder_details(h: HWND) {
+    if enabled() {
+        let dir = cur_dir();
+        let folder = trail::preview().filter(|path| path != &dir);
+        let return_view = if let Some(folder) = folder {
+            load(h, folder.clone()); // The departing history entry saves the open branch.
+            if cur_dir() != folder { return; }
+            Some(ReturnView::PreviousFolder)
+        } else {
+            super::branch_target().map(ReturnView::SameFolder)
+        };
+        set(h, false);
+        ST.with_borrow_mut(|st| {
+            let i = st.active;
+            if let Some(tab) = st.tabs.get_mut(i) { tab.quick_nav_return = return_view; }
+        });
+    } else {
+        let return_view = ST.with_borrow_mut(|st| {
+            let i = st.active;
+            st.tabs.get_mut(i)?.quick_nav_return.take()
+        });
+        match return_view {
+            Some(ReturnView::PreviousFolder) => {
+                nav(h, true);
+                if !enabled() { set(h, true); }
+            }
+            Some(ReturnView::SameFolder(path)) => {
+                set(h, true);
+                unsafe { super::reopen(h, path); }
+            }
+            None => set(h, true),
+        }
+    }
+}
+
 pub(crate) fn breadcrumb(h: HWND, path: PathBuf) {
     let list = ST.with_borrow(|s| s.list);
     if !list.is_null() { unsafe { dismiss(list); } }

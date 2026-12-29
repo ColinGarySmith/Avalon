@@ -48,7 +48,9 @@ pub(crate) unsafe extern "system" fn list_sub(h: HWND, m: u32, wp: WPARAM, lp: L
         if !panel.is_null() { DestroyWindow(panel); }
     }
     if m == WM_LBUTTONDBLCLK && (preferences::action_column() || crate::menus::quicknav::enabled()) && !desk() { return 0; }
-    if m == WM_PAINT && viewmode::small() { crate::listing::small_columns(h); } // a new size reset them some messages ago
+    let grouped = matches!(m, WM_PAINT | WM_SIZE | WM_MOUSEMOVE | WM_MOUSELEAVE)
+        && ST.with(|c| c.try_borrow().is_ok_and(|st| st.glist == h && st.grouped_icons));
+    if m == WM_PAINT && viewmode::small() && !grouped { crate::listing::small_columns(h); }
     if matches!(m, LVM_SETITEMCOUNT | WM_NCHITTEST) && ST.with(|c| c.try_borrow().is_ok_and(|s| s.main_list == h || s.glist == h)) {
         if m == LVM_SETITEMCOUNT && marquee_active(h) { finish_margin_drag(h, true, None); }
         let result = DefSubclassProc(h, m, wp, lp);
@@ -139,25 +141,24 @@ pub(crate) unsafe extern "system" fn list_sub(h: HWND, m: u32, wp: WPARAM, lp: L
         }
     }
     if m == WM_MOUSEMOVE {
-        // hover row for list_draw
-        let mut ht: LVHITTESTINFO = std::mem::zeroed();
-        let (mx, my) = ((lp & 0xFFFF) as i16 as i32, ((lp >> 16) & 0xFFFF) as i16 as i32);
-        let pt = POINT { x: mx, y: my };
-        ht.pt = pt;
-        let mut i = SendMessageW(h, LVM_HITTEST, 0, &mut ht as *mut _ as isize);
-        if custom_rows(h) {
-            let mut cr: RECT = std::mem::zeroed();
-            GetClientRect(h, &mut cr);
-            if !point_on_row(h, cr, pt) { i = -1; } // the space around the cards is margin, not a row
+        let (mx, my) = (lp as i16 as i32, (lp >> 16) as i16 as i32);
+        let mut moved = false;
+        // Grouped icon cells are painted by ComCtl32. Invalidating native cell rectangles on hover
+        // can erase other cells in the same group during a partial repaint.
+        if !grouped {
+            let pt = POINT { x: mx, y: my };
+            let mut ht = LVHITTESTINFO { pt, ..std::mem::zeroed() };
+            let mut i = SendMessageW(h, LVM_HITTEST, 0, &mut ht as *mut _ as isize);
+            if custom_rows(h) {
+                let mut cr = RECT::default();
+                GetClientRect(h, &mut cr);
+                if !point_on_row(h, cr, pt) { i = -1; }
+            }
+            let old = ROWHOT.replace(i);
+            moved = old != i;
+            if moved { redraw_row(h, old); redraw_row(h, i); }
         }
-        let old = ROWHOT.replace(i);
-        let mut moved = old != i;
-        if moved {
-            redraw_row(h, old);
-            redraw_row(h, i);
-        }
-        // date heading under the pointer in the grouped icon view (same soft highlight as the details headings)
-        let hb = if ST.with(|c| c.try_borrow().is_ok_and(|st| st.grouped_icons && st.glist == h)) { heading_at(h, mx, my).map_or(-1, |b| b as isize) } else { -1 };
+        let hb = if grouped { heading_at(h, mx, my).map_or(-1, |b| b as isize) } else { -1 };
         if HDRHOT.replace(hb) != hb {
             moved = true;
             InvalidateRect(h, ptr::null(), 0);
@@ -167,7 +168,7 @@ pub(crate) unsafe extern "system" fn list_sub(h: HWND, m: u32, wp: WPARAM, lp: L
             TrackMouseEvent(&mut tme);
         }
     } else if m == WM_MOUSELEAVE {
-        redraw_row(h, ROWHOT.replace(-1));
+        if !grouped { redraw_row(h, ROWHOT.replace(-1)); }
         if HDRHOT.replace(-1) != -1 { InvalidateRect(h, ptr::null(), 0); }
     } else if m == WM_SETFOCUS || m == WM_KILLFOCUS {
         InvalidateRect(h, ptr::null(), 0); // the selection is accent-coloured only while the list has the focus
@@ -237,6 +238,8 @@ pub(crate) unsafe extern "system" fn list_sub(h: HWND, m: u32, wp: WPARAM, lp: L
         GetDlgItem(h,crate::menus::quicknav::ID)
     } else { ptr::null_mut() };
     let result = DefSubclassProc(h, m, wp, lp);
+    // Resizing can reset Small icons spacing. Restore it outside the paint cycle.
+    if grouped && m == WM_SIZE && viewmode::small() { crate::listing::small_columns(h); }
     if !overlay.is_null() && IsWindow(overlay)!=0 {
         MapWindowPoints(h,overlay,(&mut dirty as *mut RECT).cast(),2);
         if dirty.right>0 { InvalidateRect(overlay,&dirty,0); }

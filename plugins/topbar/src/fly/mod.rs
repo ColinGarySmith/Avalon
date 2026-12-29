@@ -176,10 +176,7 @@ const GRID_H: i32 = 82;
 
 const GROUP: &str = "group:";
 
-pub(crate) fn preview_apps() -> Vec<(String, String)> {
-    lock_apps().iter().filter(|app| !app.is_group && !app.loose)
-        .map(|app| (app.name.clone(), app.path_str.clone())).collect()
-}
+
 static OPEN_GROUP: Mutex<String> = Mutex::new(String::new());
 
 const EN_CHARS: [char; 33] = [

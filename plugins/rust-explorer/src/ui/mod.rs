@@ -26,6 +26,7 @@ mod scrollbar;
 mod list_proc;
 mod layout;
 mod paint;
+mod quick_nav_button;
 pub(crate) mod tint;
 mod picker;
 mod status;
@@ -93,6 +94,7 @@ pub(crate) const MORE: i32 = 8; // the folder menu
 pub(crate) const NEW: i32 = 9; // the New button with its drop-down
 pub(crate) const SCOPE: i32 = 20; // search scope chip inside the address pill
 pub(crate) const DUAL: i32 = 17;
+pub(crate) const QUICK_NAV: i32 = 18;
 pub(crate) const SIDE: i32 = 16; // the details pane on / off
 pub(crate) const CMD: i32 = 30; // + 0..7: cut, copy, paste, rename, delete (Windows 11 command buttons), PowerShell, PowerShell as administrator
 pub(crate) const CMD_GLYPHS: [&str; 7] = ["\u{E8C6}", "\u{E8C8}", "\u{E77F}", "\u{E8AC}", "\u{E74D}", "\u{E756}", "\u{E7EF}"];

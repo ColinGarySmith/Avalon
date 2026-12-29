@@ -98,7 +98,7 @@ pub unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                 crate::progress::dismiss_tab();
             }
             let k = hit(&l, x, y);
-            if disabled(k) { return 0; }
+            if disabled(k) || k == QUICK_NAV && m != WM_LBUTTONDOWN { return 0; }
             if crate::recycle::visible() && (k == MORE || (BIN_ACTION..BIN_ACTION + 4).contains(&k)) {
                 if m == WM_LBUTTONDOWN { crate::recycle::bar_action((k - BIN_ACTION).try_into().ok()); }
                 return 0;
@@ -133,7 +133,7 @@ pub unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                 SetCapture(h);
             }
             let (act, idx) = match k {
-                k if (CMD..CMD_END).contains(&k) => (k as usize - CMD as usize + 10, 0), NEW => (24, 0), BACK => (4, 0), FWD => (5, 0), UP => (6, 0), RELOAD => (7, 0), SEARCH => (9, 0), VIEW => (8, 0), MORE => (23, 0), SCOPE => (25, 0), DUAL => (30, 0), SIDE => (26, 0), PLUS => (3, 0),
+                k if (CMD..CMD_END).contains(&k) => (k as usize - CMD as usize + 10, 0), NEW => (24, 0), BACK => (4, 0), FWD => (5, 0), UP => (6, 0), RELOAD => (7, 0), SEARCH => (9, 0), VIEW => (8, 0), MORE => (23, 0), SCOPE => (25, 0), DUAL => (30, 0), QUICK_NAV => (32, 0), SIDE => (26, 0), PLUS => (3, 0),
                 k if k >= CLOSE => (2, (k - CLOSE) as isize),
                 k => (if m == WM_MBUTTONDOWN { 2 } else { 1 }, (k - TAB) as isize), // middle click on a tab closes it
             };

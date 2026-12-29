@@ -46,19 +46,9 @@ pub(super) unsafe fn show(hwnd: HWND) {
     let action = id.checked_sub(1).and_then(|index| rows.into_iter().nth(index)).and_then(|row| row.action);
     match action {
         Some(Action::Launch(path)) => open(&wide(&path.to_string_lossy())),
-        Some(Action::OpenFolder(path)) => {
-            if std::fs::create_dir_all(&path).is_ok() { open(&wide(&path.to_string_lossy())); }
-        }
-        Some(Action::ChooseFolder(name)) => {
-            if let Some(path) = settings::pick_folder(hwnd) { catalog::save_source(name, &path); }
-        }
-        Some(Action::ResetFolder(name)) => catalog::save_source(name, ""),
+        Some(Action::OpenFolder(path)) => open_in_avalon(hwnd, &path.to_string_lossy()),
         Some(Action::Search) => fly::toggle(fly::Kind::Start),
-        Some(Action::ThisPc) => {
-            let launched = std::env::current_exe().ok().map(|exe| exe.with_file_name("rust-explorer.exe"))
-                .filter(|exe| exe.is_file()).is_some_and(|exe| i18n::launch::executable_args(&exe, &[i18n::THIS_PC]));
-            if !launched { open(&wide(i18n::THIS_PC)); }
-        }
+        Some(Action::ThisPc) => open_in_avalon(hwnd, i18n::THIS_PC),
         Some(Action::Run) => run_box(),
         Some(Action::Power(id, action)) => {
             if ask_power(id) {
@@ -66,6 +56,15 @@ pub(super) unsafe fn show(hwnd: HWND) {
             }
         }
         None => {}
+    }
+}
+
+unsafe fn open_in_avalon(owner: HWND, target: &str) {
+    let launched = std::env::current_exe().ok().and_then(|exe| winrust_common::avalon_start::explorer_beside(&exe))
+        .is_some_and(|exe| i18n::launch::executable_args(&exe, &["--new-window", target]));
+    if !launched {
+        MessageBoxW(owner, wide(t!("Не удалось открыть Avalon Explorer.", "Could not open Avalon Explorer. Keep it beside the taskbar preview.")).as_ptr(),
+            wide("Avalon").as_ptr(), MB_OK | MB_ICONWARNING);
     }
 }
 

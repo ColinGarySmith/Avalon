@@ -10,6 +10,7 @@ const SEE_MASK_FLAG_NO_UI: u32 = 0x0000_0400;
 /// Back / forward along the visited-folder trail.
 pub(super) fn nav(h: HWND, back: bool) {
     if desk() { return; }
+    if back && menus::quicknav::trail::back_in_start() { return; }
     tabs::save_tab_view();
     let Some((i, old, path)) = ST.with_borrow_mut(|st| {
         let trail = &mut st.tabs.get_mut(st.active)?.trail;

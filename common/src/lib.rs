@@ -11,6 +11,7 @@ mod i18n;
 #[cfg(feature = "audio")]
 pub mod audio;
 pub mod apps;
+pub mod avalon_start;
 pub mod assoc;
 pub mod bar_displays;
 pub mod desktop;

@@ -37,7 +37,7 @@ pub(super) fn large_label() -> &'static str { t!("Крупные значки", 
 pub(super) fn medium_label() -> &'static str { t!("Обычные значки", "Medium icons", ja: "中アイコン", pt: "Ícones médios", zh: "中等图标", es: "Íconos medianos", de: "Mittelgroße Symbole", fr: "Icônes moyennes", tr: "Orta boy simgeler", tw: "中圖示", ko: "보통 아이콘", uk: "Звичайні значки") }
 pub(super) fn small_label() -> &'static str { t!("Мелкие значки", "Small icons", ja: "小さいアイコン", pt: "Ícones pequenos", zh: "小图标", es: "Íconos pequeños", de: "Kleine Symbole", fr: "Petites icônes", tr: "Küçük simgeler", tw: "小圖示", ko: "작은 아이콘", uk: "Дрібні значки") }
 
-fn details_label() -> &'static str { t!("Таблица", "Details", ja: "詳細", pt: "Detalhes", zh: "详细信息", es: "Detalles", de: "Details", fr: "Détails", tr: "Ayrıntılar", tw: "詳細資料", ko: "자세히", uk: "Таблиця") }
+pub(super) fn details_label() -> &'static str { t!("Таблица", "Details", ja: "詳細", pt: "Detalhes", zh: "详细信息", es: "Detalles", de: "Details", fr: "Détails", tr: "Ayrıntılar", tw: "詳細資料", ko: "자세히", uk: "Таблиця") }
 
 /// Adds the views to menu `m`, the one shown now ticked.
 pub(super) unsafe fn append(m: HMENU) {
@@ -70,6 +70,16 @@ pub(crate) fn dual_caption() -> String {
     let key = get(Action::ExplorerDualPane);
     let title = dual_title();
     if key.is_none() { title.into() } else { format!("{title}\t{}", key.format()) }
+}
+
+pub(super) fn quick_nav_available() -> bool {
+    ui::look::COMPACT && !desk() && !recycle::visible() && !ui::asking() && !ui::searching()
+}
+
+pub(super) fn toggle_quick_nav(h: HWND) {
+    if !quick_nav_available() { return; }
+    menus::quicknav::hold::toggle_folder_details(h);
+    unsafe { InvalidateRect(ST.with_borrow(|st| st.tab), ptr::null(), 0); }
 }
 
 /// The toolbar's View button: its menu under it.
@@ -122,7 +132,7 @@ pub(super) fn drop_down(h: HWND) {
     if id as usize == DUAL_PANE {
         unsafe { panes::toggle(h); }
     } else if id as usize == QUICK_NAV {
-        menus::quicknav::set(h,!menus::quicknav::enabled());
+        toggle_quick_nav(h);
     } else if id as usize == HIDDEN_ITEMS {
         ui::preferences::toggle_hidden(h);
     } else if (HOVER..HIDDEN_ITEMS).contains(&(id as usize)) {

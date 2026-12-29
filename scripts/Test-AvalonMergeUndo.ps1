@@ -328,8 +328,10 @@ try{
   try{
    if($before.Size -ne $after.Size){throw "changed dimensions $name"}
    # The last column can change contents. Compare its heading and all ancestor selections.
-   # At the fixed test DPI the minimum column width is 128 pixels.
-   $width=($columns-1)*128
+   # Account for the viewport shrinking earlier columns beside the preferred active column.
+   $active=[Math]::Min(165,$before.Width-102)
+   $ancestors=[Math]::Min($columns-1,[Math]::Floor(($before.Width-$active)/102))
+   $width=if($ancestors){$ancestors*[Math]::Min(165,[Math]::Floor(($before.Width-$active)/$ancestors))}else{0}
    for($y=0;$y -lt $before.Height;$y++){
     if($y -lt 21){$limit=$before.Width}else{$limit=$width}
     for($x=0;$x -lt $limit;$x++){

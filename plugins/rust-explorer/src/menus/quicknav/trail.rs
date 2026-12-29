@@ -25,6 +25,22 @@ pub(super) fn clear(list:HWND) {
     }
 }
 
+fn start_overlay() -> Option<HWND> {
+    if !enabled() { return None; }
+    let (list, dir) = ST.with_borrow(|s| (s.list, s.dir.clone()));
+    let overlay = unsafe { GetDlgItem(list, ID) };
+    if overlay.is_null() || Some(dir) != winrust_common::avalon_start::folder() { return None; }
+    Some(overlay)
+}
+
+pub(crate) fn can_back_in_start() -> bool { start_overlay().is_some() }
+
+pub(crate) fn back_in_start() -> bool {
+    let Some(overlay) = start_overlay() else { return false; };
+    unsafe { SendMessageW(overlay, WM_KEYDOWN, 8, 0); }
+    true
+}
+
 pub(crate) unsafe fn close_overlay() {
     let list=ST.with_borrow(|s|s.list);
     if !list.is_null() { hold::dismiss(list); }
