@@ -84,6 +84,7 @@ pub(super) fn restore_tab_scroll(list: HWND, scroll: TabScroll) {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn restore_tab_view(i: usize) {
     let place = ST.with_borrow_mut(|st| {
         let tab = &mut st.tabs[i];
@@ -133,12 +134,11 @@ pub(crate) fn refresh_view(h: HWND) {
     if desk() { reload(h); return; }
     let i = ST.with_borrow(|st| st.active);
     save_tab_view();
-    if ui::searching() {
-        resume(h, i);
-    } else {
+    if !ui::searching() {
+        unsafe { menus::quicknav::trail::close_overlay(); }
         reload(h);
-        restore_tab_view(i);
     }
+    resume(h, i);
 }
 
 #[cfg(test)]

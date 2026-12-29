@@ -3,12 +3,16 @@
 
 use super::*;
 
+fn viewed_folder() -> PathBuf {
+    menus::quicknav::trail::preview().unwrap_or_else(cur_dir)
+}
+
 /// F4 / Ctrl+L / Alt+D: the address box, its text selected.
 pub(super) fn address_focus() {
     let edit = ST.with_borrow(|st| st.edit);
     ui::set_asking(false);
     unsafe {
-        if recycle::visible() { SetWindowTextW(edit, w(&address_text(&cur_dir())).as_ptr()); }
+        SetWindowTextW(edit, w(&address_text(&viewed_folder())).as_ptr());
         ShowWindow(edit, SW_SHOW);
         SetFocus(edit);
     }
@@ -19,7 +23,7 @@ pub(super) fn address_focus() {
 pub(super) fn update_search_hint() {
     let (edit, tab) = ST.with_borrow(|st| (st.edit, st.tab));
     if !ui::look::COMPACT {
-        let hint = w(&search_hint(ui::search_scope(), &cur_dir()));
+        let hint = w(&search_hint(ui::search_scope(), &viewed_folder()));
         unsafe { SendMessageW(edit, 0x1501, 1, hint.as_ptr() as isize) };
     }
     unsafe { InvalidateRect(edit, ptr::null(), 0); }
@@ -70,7 +74,18 @@ pub(crate) unsafe fn submit(h: HWND, wp: WPARAM) {
             }
             let query = if ui::asking() { Some(text.trim_start_matches('?')) } else { text.strip_prefix('?') };
             if let Some(q) = query {
-                if !q.trim().is_empty() { search(h, q.trim()); SetFocus(list); return; } // keep the query in the bar
+                if !q.trim().is_empty() {
+                    let folder = viewed_folder();
+                    if folder != cur_dir() {
+                        // Commit the visible folder so reopening the tab or refreshing results uses the same scope.
+                        load(h, folder.clone());
+                        if cur_dir() != folder { return; }
+                    }
+                    menus::quicknav::trail::close_overlay();
+                    search(h, q.trim());
+                    SetFocus(ST.with_borrow(|st| st.list));
+                    return;
+                }
             } else if is_this_pc_address(text) || text.eq_ignore_ascii_case(pc_label()) {
                 load(h, THIS_PC.into());
             } else {
@@ -145,7 +160,7 @@ pub(super) unsafe extern "system" fn edit_proc(h: HWND, m: u32, wp: WPARAM, lp: 
                 if recycle::visible() {
                     ui::paint_hint(h, recycle::search_hint());
                 } else {
-                    ui::paint_hint(h, &search_hint(ui::search_scope(), &cur_dir()));
+                    ui::paint_hint(h, &search_hint(ui::search_scope(), &viewed_folder()));
                 }
                 return 0;
             }

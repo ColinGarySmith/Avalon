@@ -148,6 +148,7 @@ pub(crate) fn tab_select(h: HWND, i: usize) {
     if before == i { return; }
     if i >= ST.with_borrow(|st| st.tabs.len()) { return; }
     leave_tab(h);
+    unsafe { menus::quicknav::trail::close_overlay(); }
     ST.with_borrow_mut(|st| st.active = i);
     if !load_tab(h, i) {
         ST.with_borrow_mut(|st| st.active = before);

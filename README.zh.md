@@ -1,4 +1,4 @@
-[Avalon Pre-alpha 4 · Windows x64](https://github.com/ColinGarySmith/Avalon/releases/tag/v0.1.0-pre-alpha.4)
+[Avalon Pre-alpha 5 · Windows x64](https://github.com/ColinGarySmith/Avalon/releases/tag/v0.1.0-pre-alpha.5)
 
 <p align="center"><img src="assets/logo.svg" alt="WinRust" width="120"></p>
 

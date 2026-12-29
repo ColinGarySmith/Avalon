@@ -144,7 +144,8 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, wp: usize, lp: isize, _: usize
             // Retain a branch when moving focus between the two browsers.
             let next = wp as HWND;
             let same_browser = !next.is_null() && panes::root(next)==(*raw).owner;
-            if same_browser && !panes::enabled() && !panes::parked() { DestroyWindow(w); }
+            let editing_address = ST.with_borrow(|s| s.edit == next);
+            if same_browser && !editing_address && !panes::enabled() && !panes::parked() { DestroyWindow(w); }
             return 0;
         }
         WM_GETDLGCODE => return DLGC_WANTALLKEYS as isize,

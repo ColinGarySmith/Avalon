@@ -46,7 +46,7 @@ pub(super) fn layout_with_toolbar(cw: i32, n: usize, command_ids: toolbar::Toolb
     let plus = rc(px, ty0 + sc(2), px + sc(26), ty1 - sc(2));
     let (by0, by1, bs) = if look::COMPACT { (sc(29), sc(56), sc(27)) } else { (sc(44), sc(80), sc(36)) };
     let recycle = crate::recycle::visible();
-    let show_quick_nav = look::COMPACT && !recycle;
+    let show_quick_nav = look::COMPACT;
     // At the splitter minimum, preserve an editable address without dropping navigation.
     let (pad, gap, bs) = if cw < sc(445) && show_quick_nav { (sc(4), 0, sc(20)) }
         else if cw < sc(445) { (sc(6), 0, sc(22)) } else { (sc(12), sc(4), bs) };

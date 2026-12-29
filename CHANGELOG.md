@@ -1,0 +1,35 @@
+# Avalon changelog
+
+## v0.1.0-pre-alpha.5
+
+### Fixed
+
+- Refresh and tab switching restore the open Quick Nav columns.
+- Address editing and folder search use the deepest folder visible in Quick Nav. Back from the search restores the trail.
+- The Quick Nav icon stays beside Refresh in both panes and is disabled in Recycle Bin.
+
+### Verified
+
+- All four navigation fixes passed in single-pane and split-pane tests alongside Windows Explorer. Recycle Bin's disabled button stayed in place at wide and narrow split widths.
+- The default preview suite passed 877 tests. The 14 opt-in tests were excluded.
+
+## v0.1.0-pre-alpha.4
+
+- Restored the Avalon-Latest launcher and fixed Start's This PC handoff in the ZIP.
+- Unified Start's shortcut source and made Back step through the Start cascade.
+- Added the Quick Nav Details toggle and adjustable first column.
+- Fixed grouped Small icons repaint corruption and updated the merge-and-undo test for compressed columns.
+
+## v0.1.0-pre-alpha.3
+
+- Embedded Recycle Bin in Explorer, with Details-only layout, separate widths and sorting, and per-tab filter and selection.
+- Added Start to Quick Access and verified Recycle Bin in either split pane.
+- Fixed a debug ZIP compression counter underflow and stabilized the snap-preview test fixtures.
+
+## v0.1.0-pre-alpha.2
+
+- Fixed snap-preview stacking and made ZIP interoperability tests work under Restricted PowerShell policy.
+
+## v0.1.0-pre-alpha.1
+
+- Published the initial standalone Explorer and taskbar previews.

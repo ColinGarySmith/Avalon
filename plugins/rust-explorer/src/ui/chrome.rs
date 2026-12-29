@@ -116,10 +116,10 @@ pub unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                     if searching() {
                         set_asking(true);
                         crate::edits::update_search_hint();
-                    }
-                    let edit = ST.with(|c| c.try_borrow().map_or(ptr::null_mut(), |s| s.edit));
-                    SetFocus(edit);
-                    SendMessageW(edit, EM_SETSEL, 0, -1);
+                        let edit = ST.with_borrow(|s| s.edit);
+                        SetFocus(edit);
+                        SendMessageW(edit, EM_SETSEL, 0, -1);
+                    } else { crate::edits::address_focus(); }
                 }
                 InvalidateRect(h, ptr::null(), 0);
                 return 0;
