@@ -177,6 +177,7 @@ pub(super) fn item_menu(h: HWND, dir: &Path, paths: &[PathBuf], at: Option<POINT
             id => Ok(sh::MenuChoice::Custom(id)),
         }
     };
+    if matches!(picked, Ok(sh::MenuChoice::Dismissed)) { return; }
     dispatch(h, dir, paths, picked);
 }
 
@@ -217,6 +218,15 @@ fn dispatch(h: HWND, dir: &Path, paths: &[PathBuf], picked: windows::core::Resul
         Ok(sh::MenuChoice::Custom(MENU_CODE)) => open_code(h, paths),
         Ok(sh::MenuChoice::Custom(MENU_PIN)) => { if let Some(action) = pin { edit_pin(h, &paths[0], action); } }
         Ok(sh::MenuChoice::Custom(MENU_RENAME)) | Ok(sh::MenuChoice::Rename) => unsafe {
+            if let [path] = paths {
+                if !desk() && !ui::searching() {
+                    if cur_dir() != dir { load(h, dir.to_owned()); }
+                    if cur_dir() == dir {
+                        rename_new(path.file_name().and_then(|name| name.to_str()).map(str::to_owned));
+                    }
+                    return;
+                }
+            }
             let (list, ..) = selected();
             let i = put(list, LVM_GETNEXTITEM, usize::MAX, LVNI_SELECTED as isize);
             if i >= 0 {

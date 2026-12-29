@@ -124,6 +124,10 @@ unsafe fn choose(w: HWND, s: &mut Nav, c: usize, row: usize) -> Option<Go> {
 
 use trail::perform;
 
+thread_local! {
+    static CONTEXT_MENU: Cell<HWND> = const { Cell::new(std::ptr::null_mut()) };
+}
+
 unsafe extern "system" fn proc(w: HWND, msg: u32, wp: usize, lp: isize, _: usize, data: usize) -> isize {
     let raw = data as *mut Nav;
     match msg {
@@ -145,7 +149,9 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, wp: usize, lp: isize, _: usize
             let next = wp as HWND;
             let same_browser = !next.is_null() && panes::root(next)==(*raw).owner;
             let editing_address = ST.with_borrow(|s| s.edit == next);
-            if same_browser && !editing_address && !panes::enabled() && !panes::parked() { DestroyWindow(w); }
+            if same_browser && !editing_address && CONTEXT_MENU.get() != w && !panes::enabled() && !panes::parked() {
+                DestroyWindow(w);
+            }
             return 0;
         }
         WM_GETDLGCODE => return DLGC_WANTALLKEYS as isize,
@@ -168,6 +174,22 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, wp: usize, lp: isize, _: usize
     let mut action = None;
     match msg {
         WM_PAINT => { state.paint(w,r); return 0; }
+        WM_RBUTTONUP => {
+            let Some((column, row)) = hit(state) else { return 0; };
+            let col = &state.cols[column];
+            let Body::Folder(entries) = &col.body else { return 0; };
+            let Some(entry) = row.checked_sub(1).and_then(|i| entries.get(i)) else { return 0; };
+            let dir = col.path.clone();
+            let item = dir.join(&entry.name);
+            let owner = state.owner;
+            let mut at = POINT { x: lp as i16 as i32, y: (lp >> 16) as i16 as i32 };
+            ClientToScreen(w, &mut at);
+            // Menu tracking pumps messages. Keep only owned paths and handles across it.
+            let prior = CONTEXT_MENU.replace(w);
+            item_menu(owner, &dir, &[item], Some(at));
+            CONTEXT_MENU.set(prior);
+            return 0;
+        }
         transfer::CHANGED => transfer::refresh(state,r),
         sh::cascade::UPDATE => { actions::receive(state); }
         icons::DONE => {}

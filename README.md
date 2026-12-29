@@ -16,7 +16,7 @@ familiar as finding a file.
 *Quick Nav in a running preview with sample files. The highlights trace each
 path from the first folder to the current column.*
 
-[Download Pre-alpha 5](https://github.com/ColinGarySmith/Avalon/releases/tag/v0.1.0-pre-alpha.5) · [Changelog](CHANGELOG.md) · [Build and run](#build-and-run-alongside-windows-explorer) · [Try Quick Nav](#try-quick-nav) · [Test results](#test-results) · [Give feedback](#give-feedback)
+[Download Pre-alpha 6](https://github.com/ColinGarySmith/Avalon/releases/tag/v0.1.0-pre-alpha.6) · [Changelog](CHANGELOG.md) · [Build and run](#build-and-run-alongside-windows-explorer) · [Try Quick Nav](#try-quick-nav) · [Test results](#test-results) · [Give feedback](#give-feedback)
 
 > [!WARNING]
 > **Keep Windows Explorer running as your shell.** Development is continuous
@@ -51,7 +51,7 @@ previous test results and the Windows components Avalon still calls.
 
 ## Download and try the preview
 
-Download the [Windows x64 ZIP](https://github.com/ColinGarySmith/Avalon/releases/tag/v0.1.0-pre-alpha.5), extract it and open **Avalon Explorer.exe**. To try the taskbar and Start menu, open **Avalon Taskbar Preview.exe**. Right-click an empty part of the bar and choose **Close preview** when you're done. Leave Windows Explorer running as your shell. The ZIP includes launch instructions, license notices and a separate download checksum on the release page.
+Download the [Windows x64 ZIP](https://github.com/ColinGarySmith/Avalon/releases/tag/v0.1.0-pre-alpha.6), extract it and open **Avalon Explorer.exe**. To try the taskbar and Start menu, open **Avalon Taskbar Preview.exe**. Right-click an empty part of the bar and choose **Close preview** when you're done. Leave Windows Explorer running as your shell. The ZIP includes launch instructions, license notices and a separate download checksum on the release page.
 
 ## Build and run alongside Windows Explorer
 
@@ -144,7 +144,7 @@ highlighted paths. A plain drag between different drives or SMB shares normally
 
 ## Test results
 
-**877 passed, 0 failed, 14 opt-in tests excluded from the default run** on Windows x64 for [Pre-alpha 5](https://github.com/ColinGarySmith/Avalon/releases/tag/v0.1.0-pre-alpha.5).
+**877 passed, 0 failed, 14 opt-in tests excluded from the default run** on Windows x64 for [Pre-alpha 6](https://github.com/ColinGarySmith/Avalon/releases/tag/v0.1.0-pre-alpha.6).
 These counts cover the two preview packages with `shell-preview` enabled.
 The other WinRust workspace packages have separate tests.
 

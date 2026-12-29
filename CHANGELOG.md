@@ -1,5 +1,17 @@
 # Avalon changelog
 
+## v0.1.0-pre-alpha.6
+
+### Fixed
+
+- Right-click opens the item menu for files and folders in Quick Nav, including nested columns.
+- Dismissing the menu preserves the open cascade. Copy and Rename use the clicked item.
+
+### Verified
+
+- Checked right-click at the root and in nested columns on Windows 10 alongside Explorer. Escape preserved the trail and Copy picked up the exact nested file.
+- The default preview suite passed 877 tests. The 14 opt-in tests were excluded.
+
 ## v0.1.0-pre-alpha.5
 
 ### Fixed
