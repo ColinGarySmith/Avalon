@@ -12,7 +12,7 @@ fn load_tab(h: HWND, i: usize) -> bool {
     wm::NETWORK_NAV.bump();
     let dir = ST.with_borrow(|st| st.tabs[i].dir.clone());
     load(h, dir.clone());
-    if cur_dir() != dir { return false; }
+    if cur_dir() != dir { crate::panes::task_tabs::refresh(h); return false; }
     resume(h, i);
     true
 }
@@ -153,6 +153,7 @@ pub(crate) fn tab_select(h: HWND, i: usize) {
     if !load_tab(h, i) {
         ST.with_borrow_mut(|st| st.active = before);
         ST.with_borrow_mut(|st| st.tabs[before].results = None);
+        crate::panes::task_tabs::refresh(h);
     }
 }
 

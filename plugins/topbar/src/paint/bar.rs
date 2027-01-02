@@ -61,6 +61,8 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
         break 'horiz;
     }
     let l = layout(cr.right);
+    let preview = shell_preview::active();
+    let focused = if preview { shell_preview::tabs::focused() } else { null_mut() };
     let fg = GetForegroundWindow();
     let inset = bar_btn_inset();
     let (top, bot) = (inset, h - inset);
@@ -72,15 +74,12 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
     let active_bg = mix(pal().active, pal().accent, 0.12); // the focused app's button: a hint of the accent, not plain grey
     let rad = bar_btn_rad();
     let mark_gap = bar_mark_gap();
-
     paint_lead(dc, &l, hot, f_glyph, cell);
-
-    // Start, pinned apps, and open windows
     SelectObject(dc, f_txt);
     BTNS.with_borrow(|btns| {
         let n = btns.len().min(PRIMARY_N.get());
         // Hover and clock repaints normally find every app already at its target.
-        let settled = dragging.is_none() && SLIDE.with_borrow(|slides| PINS.with_borrow(|pins| {
+        let settled = preview || dragging.is_none() && SLIDE.with_borrow(|slides| PINS.with_borrow(|pins| {
             row_settled(&btns[..n], pins, slides, |i| l.btn_pos(i))
         }));
         let keys: Vec<Option<DragButton>> = if settled { Vec::new() } else {
@@ -97,27 +96,27 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
             } else if settled || i == 0 { l.btn_pos(i as i32) } else { slide_x(&keys[i], l.btn_pos(i as i32)) };
             let bw = l.btn_width(i as i32);
             let r = RECT { left: x, top, right: x + bw, bottom: bot };
-            let draw_icon = !shell_preview::active() || shell_preview::task_icons();
+            let draw_icon = !preview || shell_preview::task_icons();
             let labeled = show_labels() && i > 0 && !b.wins.is_empty() && (bw > l.bw + sc(16) || !draw_icon);
-            let act = b.wins.contains(&fg);
+            let act = if preview { shell_preview::tabs::active(b,fg,focused) } else { b.wins.contains(&fg) };
             let att = !act && flash_phase() && flashing_in(&b.wins); // flashing: blinks until it is activated (#129)
             let (th, ta, tp) = (if lifted { 1.0 } else { hv(i as i32, hot == i as i32) }, hv(2000 + i as i32, act), press_t(i as i32));
-            if th > 0.01 || ta > 0.01 || tp > 0.0 {
+            if preview {
+                let p = pal();
+                if att { fill(dc, r, mix(p.bg, p.accent, 0.4), 0); }
+                else if act { fill(dc, r, p.active, 0); }
+                else if hot==i as i32 { fill(dc, r, mix(p.hover,p.text,0.08), 0); }
+                else if !b.wins.is_empty() { fill(dc, r, p.hover, 0); }
+            } else if th > 0.01 || ta > 0.01 || tp > 0.0 {
                 let base = if labeled { mix(pal().bg, pal().text, 0.05) } else { pal().bg };
                 fill(dc, r, mix(mix(mix(base, pal().hover, th), active_bg, ta), pal().accent, 0.5 * tp), rad);
             } else if labeled {
                 fill(dc, r, mix(pal().bg, pal().text, 0.05), rad);
             }
-            if att {
+            if att && !preview {
                 fill(dc, r, mix(pal().bg, pal().accent, 0.4), rad);
             }
             if i == 0 {
-                if shell_preview::active() {
-                    let ink = if fly::is_open(fly::Kind::Start) { pal().accent } else { pal().text };
-                    text(dc, t!("Пуск", "Start"), r, ink, DT_CENTER);
-                    continue;
-                }
-                // Windows logo in four tiles, lit from the top left; grows a little on hover, squeezes on click
                 start_logo(dc, r, th, tp);
                 continue;
             }
@@ -137,16 +136,17 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
                 let tc = if act || att { pal().text } else if min { mix(pal().dim, pal().text, 0.3) } else { mix(pal().text, pal().dim, 0.15) };
                 let label_x = if draw_icon { ix + isz + gl } else { ix };
                 text(dc, &b.title, RECT { left: label_x, top, right: x + bw - pl, bottom: bot - sc(2) }, tc, DT_LEFT);
-                let pw = sc(8) + (sc(16) as f32 * ta) as i32;
-                let py = bot - mark_gap;
-                let col = if act || att { pal().accent } else if min { mix(pal().dim, pal().bg, 0.45) } else { pal().dim };
-                app_mark(dc, RECT { left: x + (bw - pw) / 2, top: py, right: x + (bw + pw) / 2, bottom: py + sc(3) }, bw, &b.wins, col, act || att, false);
+                if !preview {
+                    let pw = sc(8) + (sc(16) as f32 * ta) as i32;
+                    let py = bot - mark_gap;
+                    let col = if act || att { pal().accent } else if min { mix(pal().dim, pal().bg, 0.45) } else { pal().dim };
+                    app_mark(dc, RECT { left: x + (bw - pw) / 2, top: py, right: x + (bw + pw) / 2, bottom: py + sc(3) }, bw, &b.wins, col, act || att, false);
+                }
             } else {
-                // squeezes a little on click, lifts a pixel on hover; the size itself never changes
                 let want = bar_compact_icon();
                 let isz = (want.min(bw - sc(6)).min(bot - top - sc(4)) as f32 * (1.0 - 0.10 * tp)) as i32;
                 task_icon(dc, ic, x + (bw - isz) / 2, mid - isz / 2 - sc(2) - (sc(1) as f32 * th) as i32, isz, att, &b.wins);
-                if !b.wins.is_empty() {
+                if !preview && !b.wins.is_empty() {
                     let min = b.wins.iter().all(|&w| IsIconic(w) != 0);
                     let pw = sc(6) + (sc(12) as f32 * ta) as i32; // the running-app pill stretches when its window is active
                     let py = bot - mark_gap;

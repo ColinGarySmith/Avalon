@@ -12,6 +12,7 @@ mod i18n;
 pub mod audio;
 pub mod apps;
 pub mod avalon_start;
+pub mod avalon_tabs;
 pub mod assoc;
 pub mod bar_displays;
 pub mod desktop;

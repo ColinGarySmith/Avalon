@@ -234,15 +234,15 @@ pub(crate) unsafe fn caption_message(h: HWND, m: u32, wp: usize, lp: isize) -> O
 unsafe fn caption_menu(h: HWND, pt: POINT) {
     let popup = CreatePopupMenu();
     let zoomed = IsZoomed(h) != 0;
-    if zoomed { crate::menu::item(popup, SC_RESTORE as usize, "", t!("Восстановить", "Restore"), false); }
+    if zoomed { crate::menu::item(popup, SC_RESTORE as usize, "", t!("Восстановить", "Restore", tw: "還原"), false); }
     else {
-        crate::menu::item(popup, SC_MOVE as usize, "", t!("Переместить", "Move"), false);
-        crate::menu::item(popup, SC_SIZE as usize, "", t!("Размер", "Size"), false);
+        crate::menu::item(popup, SC_MOVE as usize, "", t!("Переместить", "Move", tw: "移動"), false);
+        crate::menu::item(popup, SC_SIZE as usize, "", t!("Размер", "Size", tw: "大小"), false);
     }
-    crate::menu::item(popup, SC_MINIMIZE as usize, "", t!("Свернуть", "Minimize"), false);
-    if !zoomed { crate::menu::item(popup, SC_MAXIMIZE as usize, "", t!("Развернуть", "Maximize"), false); }
+    crate::menu::item(popup, SC_MINIMIZE as usize, "", t!("Свернуть", "Minimize", tw: "最小化"), false);
+    if !zoomed { crate::menu::item(popup, SC_MAXIMIZE as usize, "", t!("Развернуть", "Maximize", tw: "最大化"), false); }
     crate::menu::sep(popup);
-    crate::menu::item(popup, SC_CLOSE as usize, "", t!("Закрыть", "Close"), false);
+    crate::menu::item(popup, SC_CLOSE as usize, "", t!("Закрыть", "Close", tw: "關閉"), false);
     let id = crate::menu::track_at(h, popup, Some(pt));
     if id > 0 { PostMessageW(h, WM_SYSCOMMAND, id as usize, (pt.x as u16 as isize) | ((pt.y as u16 as isize) << 16)); }
 }

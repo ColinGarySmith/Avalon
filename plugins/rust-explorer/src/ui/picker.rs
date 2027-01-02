@@ -12,7 +12,7 @@ thread_local! {
     static DRAG: Cell<Option<u8>> = const { Cell::new(None) };
 }
 
-pub(super) fn label() -> &'static str { t!("Оттенок значков", "Icon tint") }
+pub(super) fn label() -> &'static str { t!("Оттенок значков", "Icon tint", tw: "圖示色調") }
 
 pub(super) unsafe fn open(owner: HWND, anchor: RECT) {
     let mut point = POINT { x: anchor.right, y: anchor.top };
@@ -60,7 +60,7 @@ unsafe fn paint(h: HWND) {
         }
     }
     fill(dc, rc(sc(PAD), sc(154), sc(WIDTH-PAD), sc(154)+1), p.line, 0);
-    text(dc, t!("Яркость", "Intensity"), row(158), p.dim, DT_LEFT);
+    text(dc, t!("Яркость", "Intensity", tw: "強度"), row(158), p.dim, DT_LEFT);
     for (i, value) in ["−10", "−1", "100%", "+1", "+10"].iter().enumerate() {
         let x = 91 + i as i32 * 34;
         text(dc, value, rc(sc(x), sc(158), sc(x+34), sc(182)), p.text, DT_CENTER);

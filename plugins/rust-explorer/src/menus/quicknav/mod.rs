@@ -13,6 +13,8 @@ pub(crate) mod hold;
 mod width;
 mod folder;
 mod icons;
+mod scroll;
+pub(crate) mod play;
 pub(crate) mod hover;
 
 pub(crate) const ID: i32 = 0x6174;
@@ -59,6 +61,7 @@ struct Nav {
     root: PathBuf,
     cols: Vec<Column>,
     sizing: width::Sizing,
+    scrolling: Option<scroll::Drag>,
     pitch: i32,
     hot: Option<(usize,usize)>,
     changes: transfer::Changes,
@@ -133,6 +136,7 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, wp: usize, lp: isize, _: usize
     match msg {
         WM_DESTROY => { transfer::revoke(w); }
         WM_NCDESTROY => {
+            play::panel(w,msg,wp,lp,&mut *raw,RECT::default());
             trail::clear((*raw).list);
             hold::cancel(w);
             (*raw).sizing.clear(w);
@@ -167,6 +171,8 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, wp: usize, lp: isize, _: usize
     let mut r = RECT::default();
     GetClientRect(w,&mut r);
     let hit = |nav:&Nav| nav.hit(r, lp as i16 as i32, (lp>>16) as i16 as i32);
+    if play::panel(w,msg,wp,lp,state,r) { return 0; }
+    if scroll::handle(w,msg,lp,state,r) { return 0; }
     if transfer::mouse(w,msg,wp,lp,state) { return 0; }
     if width::handle(w,msg,wp,lp,state,r) { return 0; }
     if hold::panel(w,msg,wp,lp,state,r) { return 0; }

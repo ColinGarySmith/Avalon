@@ -184,7 +184,10 @@ pub unsafe fn list_draw(lp: LPARAM) -> LRESULT {
             SetBkMode(dc, TRANSPARENT as i32);
             let of = SelectObject(dc, f_name as HFONT);
             let shown = detail_name(&name, drives);
-            let label = name_cell(r, x[1], iw);
+            let mut label = name_cell(r, x[1], iw);
+            let mark = (names_only() && !drives && (is_dir || crate::menus::quicknav::play::runnable(std::ffi::OsStr::new(&name))))
+                .then(|| crate::menus::quicknav::play::root_mark(list, r));
+            if let Some(area) = mark { label.right = label.right.min(area.left); }
             let focused = focus && state & LVIS_FOCUSED != 0;
             let editing = EDIT_ROW.get() == i as isize;
             if !(look::COMPACT && editing) && (sel || hot || focused || clip == clipcue::COPY) {
@@ -211,6 +214,7 @@ pub unsafe fn list_draw(lp: LPARAM) -> LRESULT {
                 fill(dc, rc(frame.left + 1, frame.bottom - sc(2), frame.right - 1, frame.bottom), pal().accent, sc(2));
             } else {
                 text(dc, &shown, label, pal().text, DT_LEFT);
+                if let Some(area) = mark { crate::menus::quicknav::play::paint(dc,area,is_dir); }
             }
             SelectObject(dc, f_det as HFONT);
             let dim = pal().dim;

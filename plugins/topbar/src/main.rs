@@ -200,7 +200,7 @@ fn style() -> Style {
 }
 
 fn pal() -> &'static Pal {
-    if shell_preview::active() { &i18n::style::PREVIEW_PALETTE } else { i18n::style::pal() }
+    if shell_preview::active() { &shell_preview::roles().palette } else { i18n::style::pal() }
 }
 
 fn card() -> u32 {

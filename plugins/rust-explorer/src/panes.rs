@@ -6,6 +6,8 @@ use windows_sys::Win32::Graphics::Gdi::HDC;
 use std::{cell::Cell, os::windows::io::AsRawHandle, process::{Child, Command}};
 use windows_sys::Win32::System::Threading::{RegisterWaitForSingleObject, UnregisterWait, WT_EXECUTEONLYONCE};
 
+pub(crate) mod task_tabs;
+
 const READY: u32 = WM_APP + 0x361;
 const EXITED: u32 = READY + 1;
 const TOGGLE: u32 = READY + 2;
@@ -206,6 +208,8 @@ unsafe fn on_grip(h: HWND, x: i32) -> bool {
 pub(super) unsafe fn message(h: HWND, m: u32, wp: usize, lp: isize) -> Option<isize> {
     if let Some(r) = ui::caption_message(h, m, wp, lp) { return Some(r); }
     match m {
+        msg if msg!=0 && msg==winrust_common::avalon_tabs::activate_message() => task_tabs::activate(h,msg,wp,lp),
+        WM_NCDESTROY => { task_tabs::clear(h); return None; }
         READY => {
             let right = wp as HWND;
             let mut pid = 0;
@@ -291,10 +295,14 @@ pub(super) unsafe fn message(h: HWND, m: u32, wp: usize, lp: isize) -> Option<is
 }
 
 #[cfg(test)]
-#[test]
-fn splitter_respects_minimums_and_recovers_after_a_narrow_resize() {
-    assert_eq!(left_width(1006, 6, 350, 500), 500);
-    assert_eq!(left_width(1006, 6, 350, 900), 650);
-    assert_eq!(left_width(506, 6, 350, 100), 250);
-    assert_eq!(left_width(0, 6, 350, 500), 0);
+mod tests {
+    use super::left_width;
+
+    #[test]
+    fn splitter_respects_minimums_and_recovers_after_a_narrow_resize() {
+        assert_eq!(left_width(1006, 6, 350, 500), 500);
+        assert_eq!(left_width(1006, 6, 350, 900), 650);
+        assert_eq!(left_width(506, 6, 350, 100), 250);
+        assert_eq!(left_width(0, 6, 350, 500), 0);
+    }
 }

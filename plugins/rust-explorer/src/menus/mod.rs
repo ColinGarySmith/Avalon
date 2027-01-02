@@ -5,6 +5,9 @@ use super::*;
 
 mod launch;
 mod nav;
+mod permanent;
+pub(crate) use permanent::permanent_delete;
+use permanent::{can_erase, permanent_delete_label};
 pub(super) use launch::*;
 pub(super) use nav::*;
 
@@ -119,6 +122,7 @@ fn commands(paths: &[PathBuf], extra: &[(u32, &str)]) -> (Vec<Command>, Vec<shar
         if !share_entries.is_empty() { add(column::SHARE, "\u{E72D}", share::share_label()); }
         reuse!(MENU_RENAME, "\u{E8AC}");
         add(MENU_DELETE, "\u{E74D}", t!("Удалить", "Delete", ja: "削除", pt: "Excluir", zh: "删除", es: "Eliminar", de: "Löschen", fr: "Supprimer", tr: "Sil", tw: "刪除", uk: "Видалити"));
+        reuse!(MENU_ERASE, "\u{E74D}");
         add(0, "", "");
         reuse!(MENU_EXTRACT, "\u{E896}");
         reuse!(MENU_ZIP, "\u{E8B7}");
@@ -151,7 +155,7 @@ fn run_verb(h: HWND, path: &Path, verb: &str) {
     unsafe { ShellExecuteExW(&mut sei) }; // failures and a refused UAC prompt are reported by the Shell itself
 }
 
-/// The menu for the selection: the short one first, the shell's own behind "Show more options".
+/// Quick Nav opens the extended selection menu directly.
 pub(super) fn item_menu(h: HWND, dir: &Path, paths: &[PathBuf], at: Option<POINT>) {
     if zipx::split_zip(dir).is_some() { return zip_menu(h, paths); }
     let extra = extras(dir, paths);
@@ -162,8 +166,7 @@ pub(super) fn item_menu(h: HWND, dir: &Path, paths: &[PathBuf], at: Option<POINT
         GetCursorPos(&mut pt);
         Some(pt)
     });
-    // Query extensions only on More. Busy and portable selections still need the provider menu.
-    let picked = if extra.is_empty() {
+    let picked = if quicknav::enabled() && !desk() || extra.is_empty() {
         sh::show(h, paths, extra, at, true)
     } else {
         let (id, share_entries) = quick_menu(h, paths, extra, at);
@@ -195,6 +198,7 @@ fn dispatch(h: HWND, dir: &Path, paths: &[PathBuf], picked: windows::core::Resul
         Ok(sh::MenuChoice::Custom(MENU_DELETE)) | Ok(sh::MenuChoice::Delete) => {
             delete_in_background(h, paths);
         }
+        Ok(sh::MenuChoice::Custom(MENU_ERASE)) => permanent_delete(h, dir, paths, false),
         Ok(sh::MenuChoice::Paste) => {
             let target = match sh::paste_target(dir, paths) { Ok(p) => p, Err(e) => return warn(h, &e.message()) };
             paste(h, &target.to_owned());
@@ -265,6 +269,7 @@ fn extras(dir: &Path, paths: &[PathBuf]) -> Vec<(u32, &'static str)> {
     if paths.iter().all(|p| p.is_file() && jobs::is_archive(p)) {
         extra.insert(0, (MENU_EXTRACT, t!("Извлечь сюда", "Extract here", ja: "ここに展開", pt: "Extrair aqui", zh: "解压到此处", es: "Extraer aquí", de: "Hier entpacken", fr: "Extraire ici", tr: "Buraya çıkar", tw: "解壓縮至此處", uk: "Розпакувати сюди")));
     }
+    if can_erase(dir, paths) { extra.push((MENU_ERASE, permanent_delete_label())); }
     // the shell menu has no Rename here (it needs the shell's own folder view to answer it): the same edit box as F2
     if paths.len() == 1 { extra.push((MENU_RENAME, t!("Переименовать", "Rename", ja: "名前の変更", pt: "Renomear", zh: "重命名", es: "Cambiar nombre", de: "Umbenennen", fr: "Renommer", tr: "Yeniden adlandır", tw: "重新命名", ko: "이름 바꾸기", uk: "Перейменувати"))); }
     // the shell's "Set as desktop background" needs Explorer's own verb handler (#571)

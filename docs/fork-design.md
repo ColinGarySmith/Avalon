@@ -62,7 +62,7 @@ Keep ordinary background copies in the initiating Explorer pane. Show progress i
 
 ## One continuous desktop, Start menu and Explorer
 
-The desktop, Start menu and Avalon Explorer are three ways into the same browsable hierarchy. The desktop is the root. Start opens a compact view of that root, and a folder window can begin anywhere along a path. A user can start in any of the three, follow the same steps and keep their place. Let them expand a Start trail into a full browser window with the same branch, selection, scroll positions and keyboard focus.
+The desktop is the root of a browsable hierarchy. The taskbar’s themed folder button opens a fresh Avalon window. The **Start** location inside Avalon browses applications and shortcuts with Quick Nav. A folder window can begin anywhere along a path. Moving between Start and a full browser view should preserve the branch, selection, scroll positions and keyboard focus.
 
 Give every shell object a place in this hierarchy, including individual settings, applications, tasks and processes. A location can gather related objects even when Windows stores them in different places. A pin is another route to the same object. Preserve the route the user took. For example, opening Mouse from a Start pin keeps that pin highlighted. Offer **Show in place** on search results to reveal the item in its usual location alongside its neighbours.
 
@@ -89,7 +89,7 @@ Offer Quick Nav as an optional browsing mode throughout the shell. It takes the 
 
 - **Start with one column.** Show the contents of the starting location as a compact list of small icons and names. Omit detail columns. Use the same row height, spacing, typography, colours and focus cues for objects and commands.
 - **Click once to move forward.** Selecting a folder or collection shows its contents immediately to the right. Repeat at every depth. Preserve the scroll position and highlight of the chosen item in every earlier column. Give the active column a distinct focus cue.
-- **Act in place.** Selecting a file shows its applicable context commands in the next column. Each command takes one click. Open launches the file. A setting can show its control in that same space. Hovering must never run a command, launch an application or change a setting.
+- **Act in place.** Folders show a chevron to indicate another level. Selecting a file by name shows its applicable context commands in the next column. Executables and shortcuts also show a filled Play button. Clicking Play launches the item and keeps its actions visible. A setting can show its control in that same space. Hovering must never run a command, launch an application or change a setting.
 - **Change direction without starting over.** Choosing a sibling in any earlier column replaces only the columns to its right. Stepping back returns focus to the highlighted parent. A delayed response from an earlier selection must never replace the user's current branch.
 - **Make hover-to-open optional.** Provide an adjustable delay. Keep the branch open while the pointer travels diagonally towards its child column, even if it crosses another row. A deliberate click takes precedence over pending hover actions.
 - **Support the keyboard throughout.** Up and Down move between rows. Right enters the next column. Left returns to the highlighted parent. Enter opens the selected object or invokes the focused command. Escape dismisses the current action column and restores focus to its source.
@@ -119,8 +119,18 @@ Use compile-time feature selection for the two build profiles. **Desktop** inclu
 
 ## Desktop and file manager
 
-- Keep Start left-aligned with hierarchical application menus, a functional system tray, and ungrouped taskbar buttons with optional labels.
-- Support multiple monitors with independent DPI scaling. Preserve native Windows keyboard shortcuts and application compatibility.
+### Taskbar and notification area
+
+- Follow standard Windows taskbar behaviour for running apps, including switching to, restoring and minimising their windows. Retain ungrouped buttons and optional text labels.
+- Give every open Avalon tab a taskbar entry, including additional tabs in the same Avalon window. Selecting an entry brings its owning window forward and activates the exact tab, preserving its navigation state. Update entries when tabs open, close, move between windows or change location.
+- Keep a taskbar available on every virtual desktop and each configured monitor. Show tasks for the active desktop and the monitor they belong to. Allow each monitor’s bar to dock at the top, bottom, left or right, with independent DPI scaling. Provide small and large icons and Windows-style auto-hide that reveals the bar from its docked edge.
+- Place the notification area at the conventional trailing end of the bar. Tint displayed icons towards the current Avalon palette while keeping them recognisable and preserving status marks. Keep Windows-style click, double-click, right-click, keyboard, tooltip and overflow behaviour. Let each application handle its own menu and actions.
+
+For verification, switch between virtual desktops with different windows open. Move an Avalon tab between windows on different monitors and check that its taskbar entry activates it directly. Test all four edges, both icon sizes and auto-hide on mixed-DPI monitors. Compare tray interactions against Explorer with the same apps, including overflow icons and an app whose icon changes to show status.
+
+### File manager
+
+- Preserve native Windows keyboard shortcuts and application compatibility.
 - Default the file manager to compact Details view. Show full paths and file extensions. Support tabs and an optional dual pane.
 - Support native SMB and UNC paths, shell extensions, and shell context menus. Search indexing is opt-in on Desktop.
 
@@ -152,7 +162,7 @@ Testing and user feedback are the first priority when publishing Avalon. Each pr
 
 ### Standalone prototype
 
-The taskbar preview and standalone Rust Explorer share a charcoal palette, mint accent, and Segoe UI. This PC can open the bundled file manager without installing folder associations. The taskbar preview still refreshes window placement and the window list on a timer. Event-driven refresh, tray integration, the full Desktop and Server build profiles, and outbound-traffic auditing remain implementation or validation work.
+The standalone taskbar preview shows running windows by monitor, supports top and bottom docking, and offers two icon sizes. Its theme-tinted folder button opens a fresh Avalon window. The preview still refreshes window placement and the window list on a timer. The preview shows Avalon tabs as individual taskbar buttons. Clicking a tab activates its owning window and restores the saved tab view. Virtual-desktop behaviour, left and right docking, auto-hide and themed notification-area hosting remain preview implementation or verification work. The full Desktop and Server build profiles and outbound-traffic auditing also remain open.
 
 ### Explorer density and appearance
 

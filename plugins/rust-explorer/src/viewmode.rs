@@ -94,25 +94,25 @@ pub(super) fn drop_down(h: HWND) {
         } else if !showing_drives() { append(m); }
         if bin || !showing_drives() {
             menu::sep(m);
-            menu::item(m, FULL_ROW, "", t!("Выделять всю строку", "Full-row selection"), ui::preferences::full_row_select());
+            menu::item(m, FULL_ROW, "", t!("Выделять всю строку", "Full-row selection", tw: "整列選取"), ui::preferences::full_row_select());
         }
         if ui::look::COMPACT && !bin {
-            menu::item(m, HIDDEN_ITEMS, "", t!("Скрытые элементы", "Hidden items"), SHOW_HIDDEN.load(Relaxed));
+            menu::item(m, HIDDEN_ITEMS, "", t!("Скрытые элементы", "Hidden items", tw: "隱藏的項目"), SHOW_HIDDEN.load(Relaxed));
             menu::item(m, QUICK_NAV, "\u{E8FD}", "Quick Nav", menus::quicknav::enabled());
             let hover = CreatePopupMenu();
             for (i, ms) in DELAYS.iter().enumerate() {
-                let label = if *ms == 0 { t!("Выкл.", "Off").to_string() } else { format!("{ms} {}", t!("мс", "ms")) };
+                let label = if *ms == 0 { t!("Выкл.", "Off", tw: "關閉").to_string() } else { format!("{ms} {}", t!("мс", "ms", tw: "毫秒")) };
                 menu::item(hover, HOVER+i, "", &label, ui::preferences::hover_ms() == *ms);
             }
-            menu::submenu(m, "", t!("Quick Nav: открытие при наведении", "Quick Nav: hover to open"), hover);
-            menu::item(m, ACTION_COLUMN, "", t!("Один щелчок: папки и действия", "Single click: folders and file actions"), ui::preferences::action_column());
+            menu::submenu(m, "", t!("Quick Nav: открытие при наведении", "Quick Nav: hover to open", tw: "快速導覽：滑鼠停留時開啟"), hover);
+            menu::item(m, ACTION_COLUMN, "", t!("Один щелчок: папки и действия", "Single click: folders and file actions", tw: "按一下開啟資料夾或檔案動作"), ui::preferences::action_column());
         }
         ui::toolbar::append(m);
         let nav = CreatePopupMenu();
-        menu::item(nav, NAV_FIRST + 4, "", t!("Быстрый доступ", "Quick access"), ui::preferences::nav_visible(4));
-        menu::item(nav, NAV_FIRST + 3, "", t!("Заголовок быстрого доступа", "Quick Access heading"), ui::preferences::nav_visible(3));
-        menu::item(nav, NAV_FIRST, "", t!("Главная", "Home"), ui::preferences::nav_visible(0));
-        menu::item(nav, ADD_FOLDER, "", t!("Добавить папку…", "Add folder…"), false);
+        menu::item(nav, NAV_FIRST + 4, "", t!("Быстрый доступ", "Quick access", tw: "快速存取"), ui::preferences::nav_visible(4));
+        menu::item(nav, NAV_FIRST + 3, "", t!("Заголовок быстрого доступа", "Quick Access heading", tw: "快速存取標題"), ui::preferences::nav_visible(3));
+        menu::item(nav, NAV_FIRST, "", t!("Главная", "Home", tw: "首頁"), ui::preferences::nav_visible(0));
+        menu::item(nav, ADD_FOLDER, "", t!("Добавить папку…", "Add folder…", tw: "新增資料夾…"), false);
         let pinned = pins::load(&folders);
         for (i, folder) in folders.iter().enumerate() {
             let shown = pinned.iter().any(|path| pins::same_path(path, &folder.path));
@@ -122,9 +122,9 @@ pub(super) fn drop_down(h: HWND) {
             menu::item(nav, ONEDRIVE, "", "OneDrive", !ui::onedrive_hidden());
         }
         menu::sep(nav);
-        menu::item(nav, NAV_FIRST + 1, "", t!("Корзина", "Recycle Bin"), ui::preferences::nav_visible(1));
+        menu::item(nav, NAV_FIRST + 1, "", t!("Корзина", "Recycle Bin", tw: "資源回收筒"), ui::preferences::nav_visible(1));
         menu::item(nav, NAV_FIRST + 2, "", pc_label(), ui::preferences::nav_visible(2));
-        menu::submenu(m, "", t!("Панель навигации", "Navigation pane"), nav);
+        menu::submenu(m, "", t!("Панель навигации", "Navigation pane", tw: "導覽窗格"), nav);
         if ui::look::COMPACT { ui::look::theme_menu(m); }
         menu::track_at(h, m, ui::view_menu_anchor())
     };

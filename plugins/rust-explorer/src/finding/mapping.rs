@@ -11,7 +11,7 @@ const REMEMBER: i32 = 12;
 const WIDTH: i32 = 456;
 const HEIGHT: i32 = 222;
 
-fn title() -> &'static str { t!("Подключить сетевой диск", "Map network drive") }
+fn title() -> &'static str { t!("Подключить сетевой диск", "Map network drive", tw: "連線網路磁碟機") }
 
 fn mapping(letter: &str, share: &str) -> Option<(String, String)> {
     let drive = letter.trim().trim_end_matches(':').to_ascii_uppercase();
@@ -32,7 +32,7 @@ unsafe fn value(h: HWND, id: i32) -> String {
 
 unsafe fn connect(h: HWND) {
     let Some((local, remote)) = mapping(&value(h, LETTER), &value(h, SHARE)) else {
-        crate::warn(h, t!("Укажите букву диска и сетевую папку.", "Enter a drive letter and a network folder, e.g. Z: and \\\\server\\share."));
+        crate::warn(h, t!("Укажите букву диска и сетевую папку.", "Enter a drive letter and a network folder, e.g. Z: and \\\\server\\share.", tw: "輸入磁碟機代號和網路資料夾，例如 Z: 和 \\\\server\\share。"));
         return;
     };
     let drive = w(&local);
@@ -62,7 +62,7 @@ unsafe fn paint(h: HWND) {
     SetBkMode(dc, TRANSPARENT as i32);
     text(dc, title(), rc(sc(12), 0, sc(390), sc(30)), p.text, DT_LEFT);
     text(dc, "×", rc(sc(415), 0, sc(WIDTH), sc(30)), p.text, DT_CENTER);
-    for (top, label) in [(46,t!("Диск", "Drive")), (81,t!("Папка", "Folder"))] {
+    for (top, label) in [(46,t!("Диск", "Drive", tw: "磁碟機")), (81,t!("Папка", "Folder", tw: "資料夾"))] {
         text(dc, label, rc(sc(16), sc(top), sc(104), sc(top+24)), p.text, DT_LEFT);
         fill(dc, rc(sc(109), sc(top), sc(if top == 46 { 157 } else { 440 }), sc(top+24)), ui::pill(), 0);
     }
@@ -147,9 +147,9 @@ pub(crate) fn map_drive_dialog(owner: HWND) {
         for (id, label, style, x, y, width, height) in [
             (LETTER, free.as_str(), ES_AUTOHSCROLL as u32, 115, 50, 38, 18),
             (SHARE, "", ES_AUTOHSCROLL as u32, 115, 85, 319, 18),
-            (REMEMBER, t!("Подключать при входе", "Reconnect at sign-in"), BS_OWNERDRAW as u32, 109, 117, 323, 24),
-            (IDOK, t!("Подключить", "Connect"), BS_OWNERDRAW as u32, 235, 175, 98, 28),
-            (IDCANCEL, t!("Отмена", "Cancel"), BS_OWNERDRAW as u32, 342, 175, 98, 28),
+            (REMEMBER, t!("Подключать при входе", "Reconnect at sign-in", tw: "登入時重新連線"), BS_OWNERDRAW as u32, 109, 117, 323, 24),
+            (IDOK, t!("Подключить", "Connect", tw: "連線"), BS_OWNERDRAW as u32, 235, 175, 98, 28),
+            (IDCANCEL, t!("Отмена", "Cancel", tw: "取消"), BS_OWNERDRAW as u32, 342, 175, 98, 28),
         ] {
             let class_name = if id == LETTER || id == SHARE { "EDIT" } else { "BUTTON" };
             let control = CreateWindowExW(0, w(class_name).as_ptr(), w(label).as_ptr(), WS_CHILD | WS_VISIBLE | WS_TABSTOP | style,

@@ -136,6 +136,7 @@ fn prefix(items:&[Entry],key:&str,start:usize) -> Option<usize> {
 pub(super) fn repeated(list:HWND,i:usize) -> bool { REPEAT.take()==Some((list,i)) }
 
 pub(crate) unsafe fn root(list:HWND,msg:u32,wp:usize,lp:isize) -> bool {
+    if play::root(list,msg,wp,lp) { return true; }
     // The native list destroys its child on mouse-down, before NM_CLICK.
     // Snapshot the branch first so the same click can close it.
     if msg==WM_LBUTTONDOWN {

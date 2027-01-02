@@ -12,6 +12,7 @@ pub(super) struct Look {
 
 thread_local! {
     static LOOK: Cell<Look> = Cell::new(load());
+    static ROLES: Cell<&'static winrust_common::style::phosphor::Roles> = Cell::new(read_roles());
 }
 
 fn file() -> Option<PathBuf> {
@@ -32,6 +33,17 @@ fn load() -> Look {
     }
     look
 }
+
+fn read_roles() -> &'static winrust_common::style::phosphor::Roles {
+    use winrust_common::style::phosphor;
+    let text = std::env::var_os("APPDATA").and_then(|dir| std::fs::read_to_string(PathBuf::from(dir).join(r"WinRust\explorer-view.txt")).ok()).unwrap_or_default();
+    let (theme,levels) = phosphor::parse_saved(&text);
+    phosphor::get((theme,levels[theme]))
+}
+
+pub(super) fn reload_theme() { ROLES.set(read_roles()); }
+
+pub(crate) fn roles() -> &'static winrust_common::style::phosphor::Roles { ROLES.get() }
 
 pub(super) fn get() -> Look { LOOK.get() }
 

@@ -184,3 +184,12 @@ pub(super) unsafe fn invoke_shell_verb(cm: &IContextMenu, hwnd: HWND, id: i32, p
     if res.is_ok() { keep_on_screen(before); }
     res
 }
+
+/// Keep ordinary folder and This PC navigation inside the file manager.
+pub(super) fn builtin_verb(verb: Option<&str>, paths: &[PathBuf]) -> Option<MenuChoice> {
+    match verb {
+        Some("open") if matches!(paths, [path] if crate::this_pc(path) || path.is_dir()) => Some(MenuChoice::Custom(crate::MENU_OPEN)),
+        Some("properties") => Some(MenuChoice::Custom(crate::MENU_PROPERTIES)),
+        _ => None,
+    }
+}

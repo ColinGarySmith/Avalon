@@ -75,17 +75,18 @@ impl Nav {
         let Some(col) = self.cols.get(c) else { return };
         let mut area = self.rect(r,c);
         let (name,space) = if row == 0 {
-            (col.path.file_name().unwrap_or(col.path.as_os_str()),ui::sc(24)+ui::sc(21))
+            (col.path.file_name().unwrap_or(col.path.as_os_str()),ui::sc(24)+ui::sc(5))
         } else {
             area.top = (row-col.top) as i32*self.pitch;
+            area.right = self.row_edge(r,c)+1;
             if let Body::Actions(rows,_) = &col.body {
                 let Some(cmd) = rows.get(row-1) else { return };
                 let arrow = actions::branch(cmd.id);
-                (std::ffi::OsStr::new(&cmd.label),2+ui::sc(24)+ui::sc(if arrow {16} else {5}))
+                (std::ffi::OsStr::new(&cmd.label),2+ui::sc(24)+ui::sc(if arrow {25} else {5}))
             } else {
                 let Body::Folder(rows) = &col.body else { return };
                 let Some(entry) = rows.get(row-1) else { return };
-                (entry.name.as_os_str(),2+ui::sc(24)+ui::sc(if entry.folder {16} else {5}))
+                (entry.name.as_os_str(),2+ui::sc(24)+ui::sc(if entry.folder || play::runnable(&entry.name) {25} else {5}))
             }
         };
         area.bottom = (area.top+self.pitch).min(r.bottom);

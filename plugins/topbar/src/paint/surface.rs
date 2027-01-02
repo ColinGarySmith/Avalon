@@ -44,7 +44,8 @@ pub(super) unsafe fn replace_dc_bitmap(dc: HDC, old: HBITMAP, next: HBITMAP) -> 
 pub(super) unsafe fn bg_layer(wdc: HDC, cr: RECT) -> HDC {
     let h = cr.bottom;
     let p = pal();
-    let key = key_of((cr.right, h, vert(), at_top(), i18n::style::side() == i18n::style::Side::Left, style().light(), format!("{:?}", style()), [p.bg, p.text, p.line, p.accent], SCALE.get().to_bits()));
+    let preview = shell_preview::active().then(|| shell_preview::roles().toolbar);
+    let key = key_of((cr.right, h, preview, vert(), at_top(), i18n::style::side() == i18n::style::Side::Left, style().light(), format!("{:?}", style()), [p.bg, p.text, p.line, p.accent], SCALE.get().to_bits()));
     let (mut dc, mut bmp, k) = BG.get();
     if k == key && !dc.is_null() {
         return dc;
@@ -57,9 +58,8 @@ pub(super) unsafe fn bg_layer(wdc: HDC, cr: RECT) -> HDC {
         bmp = replace_dc_bitmap(dc, bmp, next);
         BG.set((dc, bmp, key));
     }
-    if shell_preview::active() {
-        fill(dc, cr, p.line, 0);
-        fill(dc, RECT { left: 1, top: 1, right: cr.right - 1, bottom: h - 1 }, p.bg, 0);
+    if let Some(color) = preview {
+        fill(dc, cr, color, 0);
         return dc;
     }
     if style().glass() {
@@ -271,7 +271,7 @@ pub(crate) fn bar_alpha() -> u8 {
 
 /// Vertical inset of the bar's buttons from the bar's top and bottom edges; the Windows 7 style is a little lower.
 pub(crate) fn bar_btn_inset() -> i32 {
-    sc(if win7() { 5 } else { 4 })
+    sc(if shell_preview::active() { 2 } else if win7() { 5 } else { 4 })
 }
 
 /// Corner radius of the bar's app buttons.

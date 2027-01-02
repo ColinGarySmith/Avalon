@@ -9,6 +9,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{HWND_BROADCAST, PostMessageW, 
 mod backdrop;
 mod bar;
 mod cache;
+mod drawing;
 mod fonts;
 mod glass;
 mod palette;
@@ -18,6 +19,7 @@ mod themes;
 mod windows_looks;
 
 pub use backdrop::{backdrop, set_glass};
+pub use drawing::fill_rect;
 pub use bar::{
     AUTOHIDES, AutoHide, BAR_SIZES, ICON_SIZES, OPACITIES, SIDES, Side, align_left,
     alttab_per_monitor, autohide, autohide_mode, bar_opacity, bar_size, floating, icon_size,

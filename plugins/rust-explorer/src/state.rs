@@ -85,6 +85,7 @@ pub(crate) struct Place {
 }
 
 pub(crate) struct Tab {
+    pub(crate) id: usize,
     pub(crate) dir: PathBuf,
     pub(crate) trail: Hist,
     pub(crate) places: std::collections::HashMap<usize, Place>,
@@ -95,7 +96,9 @@ impl Tab {
     pub(crate) fn new(dir: PathBuf) -> Self {
         let mut trail = Hist::default();
         if !dir.as_os_str().is_empty() { trail.visit(dir.clone()); }
-        Self { dir, trail, places: Default::default(), results: None, quick_nav_return: None }
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
+        let id = NEXT.fetch_add(1, Relaxed);
+        Self { id, dir, trail, places: Default::default(), results: None, quick_nav_return: None }
     }
 
     pub(crate) fn set_dir(&mut self, dir: PathBuf) {
@@ -155,6 +158,7 @@ pub(crate) const MENU_LOCATION: u32 = 0x9019;
 pub(crate) const MENU_OPEN_TAB: u32 = 0x901A;
 pub(crate) const MENU_RUNAS: u32 = 0x901C;
 pub(crate) const MENU_EDIT: u32 = 0x901D;
+pub(crate) const MENU_ERASE: u32 = 0x901E;
 
 
 

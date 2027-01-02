@@ -53,13 +53,6 @@ impl Drop for Nvml {
     }
 }
 
-#[repr(C)]
-struct NvmlMemory {
-    total: u64,
-    free: u64,
-    used: u64,
-}
-
 impl Nvml {
     pub fn new() -> Option<Nvml> {
         unsafe {
@@ -110,9 +103,4 @@ impl Nvml {
         let mut t = 0u32;
         (unsafe { (self.get_temp)(self.device, 0 /*NVML_TEMPERATURE_GPU*/, &mut t) } == 0).then_some(t)
     }
-}
-
-#[allow(dead_code)]
-fn _size_check() -> usize {
-    std::mem::size_of::<NvmlMemory>()
 }

@@ -161,7 +161,7 @@ pub(crate) fn resized(cur: [i32; 4], mins: [i32; 4], k: usize, target: i32) -> O
     Some(next)
 }
 
-fn names_only() -> bool {
+pub(super) fn names_only() -> bool {
     crate::menus::quicknav::enabled() && !desk() && !searching() && !crate::recycle::visible()
 }
 

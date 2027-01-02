@@ -2,12 +2,12 @@ use super::*;
 use super::copy::{remove_entry};
 use super::volume::{io_threads};
 use super::walk::{JobError, JobProduct, begin, complete, spawn_for, walk_in};
-use std::{fs, path::{Path, PathBuf}, sync::{Arc, Mutex, atomic::{AtomicU64, Ordering::Relaxed}}};
+use std::{path::{Path, PathBuf}, sync::{Arc, Mutex, atomic::{AtomicU64, Ordering::Relaxed}}};
 use winrust_common::{t, tf};
 use crate::undo::UndoAction;
 
 /// Deletes files and folders on the background thread instead of blocking the UI on a huge tree. Files are removed
-/// on several threads (big ones first), then the empty folders are removed deepest-first. Folder links are removed
+/// in parallel, then the empty folders are removed in reverse traversal order. Folder links are removed
 /// as links, never followed. Used for permanent deletes of large trees.
 pub fn delete(h: isize, from: Vec<PathBuf>) -> bool {
     let what = t!("Удаление", "Deleting", ja: "削除中", pt: "Excluindo", zh: "正在删除", es: "Eliminando", de: "Löschen", fr: "Suppression", tr: "Siliniyor", tw: "正在刪除", uk: "Видалення").to_string();
@@ -18,11 +18,20 @@ pub fn delete(h: isize, from: Vec<PathBuf>) -> bool {
             walk_in(src, PathBuf::new(), &mut entries, Some(&p.cancel), true).map_err(|e| JobError { message: format!("{}: {e}", src.display()), invalidate_undo: false })?;
             if p.cancelled() { return Ok(JobProduct::Invalidate); } // nothing was removed yet
         }
-        let files: Vec<PathBuf> = entries.iter().filter(|e| e.2.is_some()).map(|e| e.0.clone()).collect();
-        let folders: Vec<PathBuf> = entries.iter().filter(|e| e.2.is_none()).map(|e| e.0.clone()).collect();
+        let mut files = Vec::new();
+        let mut folders = Vec::new();
+        let mut bytes = 0;
+        for (path, _, len) in entries {
+            if let Some(len) = len {
+                bytes += len;
+                files.push((path, len));
+            } else {
+                folders.push(path);
+            }
+        }
         p.total_files.store(files.len() as u64, Relaxed);
-        p.total_bytes.store(files.iter().filter_map(|p| fs::symlink_metadata(p).ok().map(|m| m.len())).sum(), Relaxed);
-        let threads = io_threads(&from, None);
+        p.total_bytes.store(bytes, Relaxed);
+        let threads = io_threads(&from, None).min(files.len());
         let next = AtomicU64::new(0);
         let errors: Mutex<Vec<String>> = Mutex::new(vec![]);
         let keep = Mutex::new(std::collections::HashSet::<PathBuf>::new());
@@ -31,18 +40,17 @@ pub fn delete(h: isize, from: Vec<PathBuf>) -> bool {
                 s.spawn(|| {
                     background_io();
                     while p.wait() {
-                        let Some(path) = files.get(next.fetch_add(1, Relaxed) as usize) else { break; };
+                        let Some((path, len)) = files.get(next.fetch_add(1, Relaxed) as usize) else { break; };
                         if !p.wait() { break; }
                         p.set_current(path);
-                        let len = fs::symlink_metadata(path).ok().map(|m| m.len()).unwrap_or(0);
                         match p.run_item(path, || remove_entry(path, false)) {
                             Ok(true) => {
-                                p.bytes.fetch_add(len, Relaxed);
+                                p.bytes.fetch_add(*len, Relaxed);
                                 p.files.fetch_add(1, Relaxed);
                             }
                             Ok(false) => {
                                 keep.lock().unwrap_or_else(|e| e.into_inner()).extend(path.ancestors().skip(1).map(Path::to_owned));
-                                p.total_bytes.fetch_sub(len, Relaxed);
+                                p.total_bytes.fetch_sub(*len, Relaxed);
                                 p.total_files.fetch_sub(1, Relaxed);
                             }
                             Err(e) => errors.lock().unwrap_or_else(|e| e.into_inner()).push(format!("{}: {e}", path.display())),
@@ -54,11 +62,9 @@ pub fn delete(h: isize, from: Vec<PathBuf>) -> bool {
         if p.cancelled() {
             return Ok(JobProduct::Invalidate); // stop: the list refreshes to show what is already gone
         }
-        // deepest first so children are gone before their parent
-        let mut folders = folders;
+        // The walk records parents before children.
         let mut keep = keep.into_inner().unwrap_or_else(|e| e.into_inner());
-        folders.sort_by_key(|p| std::cmp::Reverse(p.components().count()));
-        for dir in &folders {
+        for dir in folders.iter().rev() {
             if !p.wait() { return Ok(JobProduct::Invalidate); }
             if keep.contains(dir) { continue; }
             p.set_current(dir);

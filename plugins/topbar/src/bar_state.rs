@@ -95,6 +95,7 @@ pub(crate) struct Pin {
 }
 #[derive(Clone)]
 pub(crate) struct Btn {
+    pub(crate) tab: Option<shell_preview::tabs::Target>,
     pub(crate) pin: Option<usize>,
     pub(crate) wins: Vec<HWND>,
     pub(crate) icon: HICON, // the window's icon for unpinned buttons, looked up on refresh, not every animation frame

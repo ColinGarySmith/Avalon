@@ -20,7 +20,7 @@ impl Entry {
     pub(super) fn label(&self) -> &str {
         match self {
             Self::Folder(label, _) | Self::Item(label, _) => label,
-            Self::Empty => t!("Нет ярлыков", "No shortcuts yet"),
+            Self::Empty => t!("Нет ярлыков", "No shortcuts yet", tw: "尚無捷徑"),
         }
     }
 }
@@ -29,7 +29,7 @@ pub(super) fn menu() -> Vec<Entry> {
     let root = winrust_common::avalon_start::folder();
     let mut rows = root.as_deref().map_or_else(Vec::new, |path| read_folder(path, 0));
     if let Some(path) = root {
-        rows.push(Entry::Item(t!("Открыть папку ярлыков", "Open shortcuts folder").into(), Action::OpenFolder(path)));
+        rows.push(Entry::Item(t!("Открыть папку ярлыков", "Open shortcuts folder", tw: "開啟捷徑資料夾").into(), Action::OpenFolder(path)));
     }
     use i18n::power::Action as Power;
     let power = [(1, Power::Sleep), (2, Power::Restart), (3, Power::ShutDown)]
@@ -38,8 +38,8 @@ pub(super) fn menu() -> Vec<Entry> {
         Entry::Item(t!("Этот компьютер", "This PC", ja: "PC", pt: "Este Computador", zh: "此电脑", es: "Este equipo", de: "Dieser PC", fr: "Ce PC", tr: "Bu Bilgisayar", tw: "本機", cs: "Tento počítač", ko: "내 PC", uk: "Цей ПК").into(), Action::ThisPc),
         Entry::Item(t!("Параметры", "Settings", ja: "設定", pt: "Configurações", zh: "设置", es: "Configuración", de: "Einstellungen", fr: "Paramètres", tr: "Ayarlar", tw: "設定", cs: "Nastavení", ko: "설정", uk: "Параметри").into(), Action::Launch(PathBuf::from("ms-settings:"))),
         Entry::Item(t!("Выполнить…", "Run…", ja: "ファイル名を指定して実行…", pt: "Executar…", zh: "运行…", es: "Ejecutar…", de: "Ausführen…", fr: "Exécuter…", tr: "Çalıştır…", tw: "執行…", cs: "Spustit…", ko: "실행…", uk: "Виконати…").into(), Action::Run),
-        Entry::Item(t!("Поиск приложений…", "Search apps…").into(), Action::Search),
-        Entry::Folder(t!("Питание", "Power").into(), power),
+        Entry::Item(t!("Поиск приложений…", "Search apps…", tw: "搜尋應用程式…").into(), Action::Search),
+        Entry::Folder(t!("Питание", "Power", tw: "電源").into(), power),
     ]);
     rows
 }

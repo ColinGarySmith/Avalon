@@ -248,11 +248,10 @@ mod tests {
     }
 
     #[test]
-    fn programs_come_from_path_without_exe() {
-        let p = programs();
-        assert!(p.iter().any(|n| n.eq_ignore_ascii_case("cmd")), "System32 is on PATH");
-        assert!(p.iter().all(|n| !n.to_lowercase().ends_with(".exe")));
-        assert!(p.windows(2).all(|w| w[0].to_lowercase() < w[1].to_lowercase()), "sorted, no duplicates");
+    fn command_names_drop_the_extension_and_keep_app_display_names() {
+        let executables = ["TOOL.EXE", "readme.txt", "tool.exe", "Éditor.exe"].map(String::from);
+        let apps = ["Setup.exe", "alpha"].map(String::from);
+        assert_eq!(program_names(executables, apps), ["alpha", "Setup.exe", "TOOL", "Éditor"]);
     }
 
     #[test]

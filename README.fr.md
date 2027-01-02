@@ -1,5 +1,7 @@
 [Avalon Pre-alpha 6 · Windows x64](https://github.com/ColinGarySmith/Avalon/releases/tag/v0.1.0-pre-alpha.6)
 
+Avalon est un projet piloté par l’IA avec OpenAI Codex. Un ingénieur QA senior dirige la conception et les tests. [Lire le guide Avalon](README.md)
+
 <p align="center"><img src="assets/logo.svg" alt="WinRust" width="120"></p>
 
 <h1 align="center">WinRust</h1>

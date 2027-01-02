@@ -137,7 +137,7 @@ pub(crate) fn load(h: HWND, dir: PathBuf) {
         if moved && !desk() {
             if let Some(error) = failure {
                 let message = format!("{}\n\n{}", dir.display(), error);
-                unsafe { MessageBoxW(h, w(&message).as_ptr(), w(t!("Расположение недоступно", "Location is not available")).as_ptr(), MB_OK | MB_ICONERROR); }
+                unsafe { MessageBoxW(h, w(&message).as_ptr(), w(t!("Расположение недоступно", "Location is not available", tw: "位置無法使用")).as_ptr(), MB_OK | MB_ICONERROR); }
             }
         }
         return;

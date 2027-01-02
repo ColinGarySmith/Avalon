@@ -72,7 +72,7 @@ pub(super) unsafe fn create(owner: HWND, list: HWND, i: usize, focus: bool) -> b
     let w = CreateWindowExW(0, windows_sys::core::w!("STATIC"), windows_sys::core::w!("Quick Nav"),
         WS_CHILD | WS_CLIPSIBLINGS, 0, 0, 1, 1, list, ID as HMENU, std::ptr::null_mut(), null());
     if w.is_null() { return false; }
-    let data = Box::into_raw(Box::new(Nav { resume: None, keys: Default::default(), sizing: width::Sizing::new(), files: icons::Files::default(), owner, list, root, cols: vec![], pitch, hot: None, changes: Default::default(), press: None, down: None, pending: None }));
+    let data = Box::into_raw(Box::new(Nav { resume: None, keys: Default::default(), sizing: width::Sizing::new(), scrolling: None, files: icons::Files::default(), owner, list, root, cols: vec![], pitch, hot: None, changes: Default::default(), press: None, down: None, pending: None }));
     if SetWindowSubclass(w, Some(proc), 1, data as usize) == 0 {
         drop(Box::from_raw(data));
         DestroyWindow(w);

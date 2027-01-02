@@ -100,7 +100,7 @@ pub(super) fn receive(nav:&mut Nav) {
             Err(_) => {}
         }
         ctx.loading = None;
-        if rows.is_empty() { col.body = Body::Notice(t!("Нет доступных команд","No available commands").into()); }
+        if rows.is_empty() { col.body = Body::Notice(t!("Нет доступных команд","No available commands", tw: "沒有可用的命令").into()); }
     }
 }
 

@@ -1,5 +1,7 @@
 [Avalon Pre-alpha 6 · Windows x64](https://github.com/ColinGarySmith/Avalon/releases/tag/v0.1.0-pre-alpha.6)
 
+Avalon 是由 OpenAI Codex 推動開發的 AI 專案，由資深 QA 工程師主導設計與測試。 [閱讀 Avalon 指南](README.md)
+
 <p align="center"><img src="assets/logo.svg" alt="WinRust" width="120"></p>
 
 <h1 align="center">WinRust</h1>

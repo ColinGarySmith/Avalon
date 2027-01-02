@@ -75,8 +75,8 @@ fn build_buttons(wins: Vec<HWND>) -> Vec<Btn> {
     } else {
         wins
     };
-    let mut btns = vec![Btn { pin: None, wins: vec![], icon: null_mut(), mon: 0, title: String::new() }];
-    PINS.with_borrow(|pins| btns.extend((0..pins.len()).map(|i| Btn { pin: Some(i), wins: vec![], icon: null_mut(), mon: 0, title: String::new() })));
+    let mut btns = vec![Btn { tab: None, pin: None, wins: vec![], icon: null_mut(), mon: 0, title: String::new() }];
+    PINS.with_borrow(|pins| btns.extend((0..pins.len()).map(|i| Btn { tab: None, pin: Some(i), wins: vec![], icon: null_mut(), mon: 0, title: String::new() })));
     let active = file_manager::replacement().is_some();
     let manager = PINS.with_borrow(|p| p.iter().position(|p| p.file_manager));
     let mut loose: Vec<HWND> = Vec::new();
@@ -121,7 +121,7 @@ fn build_buttons(wins: Vec<HWND>) -> Vec<Btn> {
                 let meta_icon = unsafe { win_meta(w).1 };
                 let pin_icon = PINS.with_borrow(|p| p.get(i).map_or(null_mut(), |x| x.icon));
                 let icon = if meta_icon.is_null() { pin_icon } else { meta_icon };
-                btns.push(Btn { pin: None, wins: vec![w], icon, mon: 0, title: unsafe { win_title(w) } });
+                btns.push(Btn { tab: None, pin: None, wins: vec![w], icon, mon: 0, title: unsafe { win_title(w) } });
                 PINS.with_borrow(|p| {
                     if let Some(p) = p.get(i) {
                         anchors.push((DragButton::Window(w as isize), DragButton::Pin(p.lnk.clone())));
@@ -133,7 +133,7 @@ fn build_buttons(wins: Vec<HWND>) -> Vec<Btn> {
     }
     if split {
         for w in loose {
-            btns.push(Btn { pin: None, wins: vec![w], icon: unsafe { win_meta(w).1 }, mon: 0, title: unsafe { win_title(w) } });
+            btns.push(Btn { tab: None, pin: None, wins: vec![w], icon: unsafe { win_meta(w).1 }, mon: 0, title: unsafe { win_title(w) } });
         }
     } else {
         // EnumWindows lists by z-order, so clicking a window would jump its button to the front: keep the order they first appeared in
@@ -153,7 +153,7 @@ fn build_buttons(wins: Vec<HWND>) -> Vec<Btn> {
                     Some(i) => btns[i].wins.push(w),
                     None => {
                         let title = unsafe { if win7() { win7_label(None, w) } else { String::new() } };
-                        btns.push(Btn { pin: None, wins: vec![w], icon: meta.1, mon: 0, title });
+                        btns.push(Btn { tab: None, pin: None, wins: vec![w], icon: meta.1, mon: 0, title });
                         keys.push(key.unwrap_or_default());
                     }
                 }
@@ -184,9 +184,7 @@ fn build_buttons(wins: Vec<HWND>) -> Vec<Btn> {
         btns.extend(rest);
     });
     let mut primary = btns.len();
-    if shell_preview::active() {
-        shell_preview::tag_monitors(&mut btns);
-    } else if opt(Opt::OwnMonitor) != 0 && second::enabled() {
+    if !shell_preview::active() && opt(Opt::OwnMonitor) != 0 && second::enabled() {
         // Asked by geometry, never by the bar window's current monitor: a bar that slides away (fullscreen, auto-hide)
         // can end up at the other monitor's edge, which made the secondary bar think it had no windows (pins only).
         let main = unsafe { mon_id(crate::barmon::hmon()) };
@@ -236,7 +234,7 @@ pub(crate) fn by_monitor(btns: Vec<Btn>, main: isize, of: impl Fn(HWND) -> isize
                 return true;
             }
             let entry = secondary.entry((mon, i)).or_insert_with(|| Btn {
-                pin: b.pin, wins: Vec::new(), icon: b.icon, mon, title: b.title.clone(),
+                tab: b.tab, pin: b.pin, wins: Vec::new(), icon: b.icon, mon, title: b.title.clone(),
             });
             entry.wins.push(w);
             false
@@ -261,7 +259,7 @@ pub(crate) fn primary_n() -> usize {
 #[test]
 fn monitor_split_resolves_each_window_once_and_preserves_groups() {
     let h = |n: usize| n as HWND;
-    let button = |wins| Btn { pin: None, wins, icon: null_mut(), mon: 0, title: String::new() };
+    let button = |wins| Btn { tab: None, pin: None, wins, icon: null_mut(), mon: 0, title: String::new() };
     let calls = Cell::new(0);
     let buttons = vec![button(vec![]), button(vec![h(3), h(2), h(1), h(4)]), button(vec![h(5)])];
     let (out, primary) = by_monitor(buttons, 1, |w| {

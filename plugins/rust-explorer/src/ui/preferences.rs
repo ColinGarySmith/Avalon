@@ -29,6 +29,7 @@ fn file() -> Option<PathBuf> {
 fn read() -> Preferences {
     let mut p = Preferences { toolbar: toolbar::Toolbar::default(), amounts: [50; 6], nav_width: 212, nav_root_width: 239, show_hidden: false, hover_ms: 0, action_column: false, full_row_select: !look::COMPACT, columns: [0; 3], bin_columns: [340, 170, 110], bin_sort: (2, false), hidden_nav: 0, theme: 0, levels: [100; 6] };
     if let Some(text) = file().and_then(|f| std::fs::read_to_string(f).ok()) {
+        (p.theme,p.levels) = winrust_common::style::phosphor::parse_saved(&text);
         // A legacy global switch supplies defaults until per-palette values are saved.
         if text.lines().filter_map(|line| line.split_once('=')).any(|(k,v)| k.trim() == "tint_icons" && v.trim() == "false") {
             p.amounts.fill(0);
@@ -44,10 +45,6 @@ fn read() -> Preferences {
                 "full_row_select" => if let Ok(on) = value.trim().parse() { p.full_row_select = on; },
                 "icon_tint" => for (level, value) in p.amounts.iter_mut().zip(value.split(',')) {
                     if let Ok(v) = value.trim().parse::<u8>() { *level = v.min(100); }
-                },
-                "theme" => if let Some(i) = winrust_common::style::phosphor::NAMES.iter().position(|name| name.eq_ignore_ascii_case(value.trim())) { p.theme = i; },
-                "intensity" => for (level, v) in p.levels.iter_mut().zip(value.split(',')) {
-                    if let Ok(amount) = v.trim().parse::<u8>() { *level = amount.clamp(60, 120); }
                 },
                 "hidden_nav" => if let Ok(mask) = value.trim().parse::<u8>() { p.hidden_nav = mask & 31; },
                 "detail_columns" | "bin_columns" => {
@@ -125,8 +122,17 @@ pub(crate) fn toggle_nav(index: usize) {
 pub(crate) fn colours() -> (usize, u8) { let p = PREFS.get(); (p.theme, p.levels[p.theme]) }
 pub(crate) fn select_colours(index: usize, level: u8) {
     update(|p| { p.theme = index; p.levels[index] = level; });
+    notify_colours();
 }
-pub(crate) fn choose(index: usize) { update(|p| p.theme = index); }
+pub(crate) fn choose(index: usize) {
+    update(|p| p.theme = index);
+    notify_colours();
+}
+
+fn notify_colours() {
+    let msg = winrust_common::style::phosphor::changed_message();
+    if msg != 0 { unsafe { PostMessageW(HWND_BROADCAST,msg,0,0); } }
+}
 pub(crate) fn reload_colours() { PREFS.set(read()); }
 
 pub(crate) fn tint() -> bool { strength() != 0 }

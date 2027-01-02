@@ -136,7 +136,7 @@ unsafe fn run(h: HWND, state: *mut Panel) {
 }
 
 pub(super) unsafe fn invoke(owner: HWND, dir: &Path, paths: &[PathBuf], id: u32, entries: Vec<share::ShareEntry>, at: POINT) {
-    if jobs::busy() && matches!(id, MENU_DELETE | MENU_RENAME | MENU_EXTRACT | MENU_ZIP | MENU_MORE) { return; }
+    if jobs::busy() && matches!(id, MENU_DELETE | MENU_ERASE | MENU_RENAME | MENU_EXTRACT | MENU_ZIP | MENU_MORE) { return; }
     if id == SHARE {
         let m = CreatePopupMenu();
         for e in &entries { menu::item(m, e.id as usize, e.glyph, &e.label, false); }

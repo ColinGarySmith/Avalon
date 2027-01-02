@@ -1,5 +1,27 @@
 # Avalon changelog
 
+## Unreleased
+
+### Explorer
+
+- Open the full context menu directly from Quick Nav for files, folders and drives, and for This PC.
+- Added a confirmed permanent delete command and reduced redundant metadata reads during background deletion.
+- Added themed scrollbars to overflowing Quick Nav columns.
+- Added direct-launch Play buttons for executables and shortcuts.
+
+### Taskbar preview
+
+- The themed folder button opens a fresh Avalon window. The bar’s context menu still offers the classic Start menu.
+- The flat, borderless surface follows Avalon’s theme, and the folder icon is larger in both icon sizes.
+- Each Avalon tab has its own taskbar button. Clicking it brings the owning window forward and restores the saved tab view.
+- Running tasks use full rectangular button highlights in place of underlines.
+
+### Maintenance
+
+- Shared drawing and context-menu code, removed unused Task Manager stubs and removed an obsolete module-size exemption.
+- Simplified Run command discovery and made its test independent of installed apps.
+- Documented the Codex-driven development workflow and senior QA leadership.
+
 ## v0.1.0-pre-alpha.6
 
 ### Fixed

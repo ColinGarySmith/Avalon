@@ -45,10 +45,19 @@ fn quick_nav_menu(h: HWND, path: &Path, pinned: bool, onedrive: Option<(u32, &st
     }
 }
 
-/// The Shell's own long menu for a row of the left pane (Shift, "Show more options", or a disconnected pin).
+fn drive_root(path: &Path) -> bool { path.is_absolute() && path.parent().is_none() }
+
+pub(crate) fn drive_menu(h: HWND, path: PathBuf, at: POINT) {
+    nav_menu(h, path, false, usize::MAX, at);
+}
+
+/// The extended menu for This PC, drives and other navigation rows.
 fn shell_nav_menu(h: HWND, path: &Path, pinned: bool, onedrive: Option<(u32, &str)>, at: POINT) -> windows::core::Result<sh::MenuChoice> {
     let paths = [path.to_path_buf()];
     let mut extra = vec![];
+    if drive_root(path) && !desk() {
+        extra.extend([(MENU_OPEN_TAB, open_tab_label()), (MENU_COPY_PATH, copy_path_label())]);
+    }
     if pinned { extra.push((MENU_PIN, pins::Action::Unpin.label())); }
     extra.extend(onedrive);
     sh::show(h, &paths, &extra, Some(at), false)
@@ -67,10 +76,14 @@ pub(crate) fn nav_menu(h: HWND, path: PathBuf, pinned_row: bool, row: usize, at:
     } else if row == ui::HOME_ROW && ui::onedrive_hidden() && ui::onedrive().is_some() {
         Some((MENU_SHOW_ONEDRIVE, t!("Показать OneDrive в быстром доступе", "Show OneDrive in Quick access", ja: "OneDrive をクイック アクセスに表示する", pt: "Mostrar o OneDrive no Acesso rápido", zh: "在快速访问中显示 OneDrive", es: "Mostrar OneDrive en Acceso rápido", de: "OneDrive im Schnellzugriff anzeigen", fr: "Afficher OneDrive dans l’accès rapide", tr: "OneDrive’ı hızlı erişimde göster", tw: "在快速存取中顯示 OneDrive", uk: "Показати OneDrive у швидкому доступі")))
     } else { None };
-    let picked = match quick_nav_menu(h, &path, pinned_row, onedrive, at) {
-        0 => return,
-        MENU_MORE => shell_nav_menu(h, &path, pinned_row, onedrive, at),
-        id => Ok(sh::MenuChoice::Custom(id)),
+    let picked = if this_pc(&path) || (super::quicknav::enabled() && drive_root(&path)) {
+        shell_nav_menu(h, &path, pinned_row, onedrive, at)
+    } else {
+        match quick_nav_menu(h, &path, pinned_row, onedrive, at) {
+            0 => return,
+            MENU_MORE => shell_nav_menu(h, &path, pinned_row, onedrive, at),
+            id => Ok(sh::MenuChoice::Custom(id)),
+        }
     };
     match picked {
         Ok(sh::MenuChoice::Custom(MENU_OPEN)) => open_nav(h, &path),
@@ -83,6 +96,7 @@ pub(crate) fn nav_menu(h: HWND, path: PathBuf, pinned_row: bool, row: usize, at:
         Ok(sh::MenuChoice::Custom(MENU_TERM)) => open_term(h, &path),
         Ok(sh::MenuChoice::Custom(MENU_CMD)) => open_cmd(&path),
         Ok(sh::MenuChoice::Custom(MENU_PROPERTIES)) => properties(h, &path),
+        Ok(sh::MenuChoice::Dismissed) => {},
         Ok(_) => ui::nav_refresh(), // e.g. a drive was ejected
         Err(_) if pinned_row => unsafe {
             // The Shell may not have a menu for a disconnected folder. Its shortcut can still be removed.

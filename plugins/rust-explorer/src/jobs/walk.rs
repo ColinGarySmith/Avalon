@@ -130,7 +130,7 @@ pub(super) fn walk_in(src: &Path, rel: PathBuf, out: &mut Vec<Entry>, stop: Opti
         return Ok(());
     }
     let md = fs::symlink_metadata(src)?;
-    if links && is_folder_link(src) {
+    if links && std::os::windows::fs::FileTypeExt::is_symlink_dir(&md.file_type()) {
         out.push((src.to_path_buf(), rel, None));
     } else if md.is_dir() {
         out.push((src.to_path_buf(), rel.clone(), None));
@@ -141,10 +141,11 @@ pub(super) fn walk_in(src: &Path, rel: PathBuf, out: &mut Vec<Entry>, stop: Opti
             }
             walk_in(&e.path(), rel.join(e.file_name()), out, stop, links)?;
         }
-    } else if md.file_type().is_symlink() && fs::metadata(src).is_ok_and(|m| m.is_dir()) {
+    } else if !links && md.file_type().is_symlink() && fs::metadata(src).is_ok_and(|m| m.is_dir()) {
         // a directory link: skipped on purpose
     } else {
-        out.push((src.to_path_buf(), rel, Some(fs::metadata(src).map_or(md.len(), |m| m.len()))));
+        let len = if links || !md.file_type().is_symlink() { md.len() } else { fs::metadata(src).map_or(md.len(), |m| m.len()) };
+        out.push((src.to_path_buf(), rel, Some(len)));
     }
     Ok(())
 }

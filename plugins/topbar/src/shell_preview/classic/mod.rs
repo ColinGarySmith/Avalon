@@ -46,9 +46,9 @@ pub(super) unsafe fn show(hwnd: HWND) {
     let action = id.checked_sub(1).and_then(|index| rows.into_iter().nth(index)).and_then(|row| row.action);
     match action {
         Some(Action::Launch(path)) => open(&wide(&path.to_string_lossy())),
-        Some(Action::OpenFolder(path)) => open_in_avalon(hwnd, &path.to_string_lossy()),
+        Some(Action::OpenFolder(path)) => open_in_avalon(hwnd, Some(&path.to_string_lossy())),
         Some(Action::Search) => fly::toggle(fly::Kind::Start),
-        Some(Action::ThisPc) => open_in_avalon(hwnd, i18n::THIS_PC),
+        Some(Action::ThisPc) => open_in_avalon(hwnd, Some(i18n::THIS_PC)),
         Some(Action::Run) => run_box(),
         Some(Action::Power(id, action)) => {
             if ask_power(id) {
@@ -59,11 +59,12 @@ pub(super) unsafe fn show(hwnd: HWND) {
     }
 }
 
-unsafe fn open_in_avalon(owner: HWND, target: &str) {
+pub(super) unsafe fn open_in_avalon(owner: HWND, target: Option<&str>) {
+    let args = ["--new-window", target.unwrap_or_default()];
     let launched = std::env::current_exe().ok().and_then(|exe| winrust_common::avalon_start::explorer_beside(&exe))
-        .is_some_and(|exe| i18n::launch::executable_args(&exe, &["--new-window", target]));
+        .is_some_and(|exe| i18n::launch::executable_args(&exe, &args[..1+usize::from(target.is_some())]));
     if !launched {
-        MessageBoxW(owner, wide(t!("Не удалось открыть Avalon Explorer.", "Could not open Avalon Explorer. Keep it beside the taskbar preview.")).as_ptr(),
+        MessageBoxW(owner, wide(t!("Не удалось открыть Avalon Explorer.", "Could not open Avalon Explorer. Keep it beside the taskbar preview.", tw: "無法開啟 Avalon 檔案總管。請將它放在與工作列預覽程式相同的資料夾。")).as_ptr(),
             wide("Avalon").as_ptr(), MB_OK | MB_ICONWARNING);
     }
 }

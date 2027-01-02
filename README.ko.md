@@ -1,5 +1,7 @@
 [Avalon Pre-alpha 6 · Windows x64](https://github.com/ColinGarySmith/Avalon/releases/tag/v0.1.0-pre-alpha.6)
 
+Avalon은 OpenAI Codex를 활용하는 AI 주도 프로젝트입니다. 선임 QA 엔지니어가 설계와 테스트를 이끕니다. [Avalon 안내서](README.md)
+
 <p align="center"><img src="assets/logo.svg" alt="WinRust" width="120"></p>
 
 <h1 align="center">WinRust</h1>

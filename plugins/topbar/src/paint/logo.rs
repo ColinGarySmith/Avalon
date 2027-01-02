@@ -8,6 +8,16 @@ pub(crate) fn navigation_px(r: RECT) -> Option<i32> {
 }
 
 pub(crate) unsafe fn start_logo(dc: HDC, r: RECT, hover: f32, press: f32) {
+    if shell_preview::active() {
+        let requested = sc(if shell_preview::icon_size()==16 { 20 } else { 26 });
+        let size = requested.min(r.bottom-r.top).min(r.right-r.left);
+        if size<4 { return; }
+        let (x,y) = ((r.left+r.right-size)/2,(r.top+r.bottom-size)/2);
+        let color = shell_preview::roles().folder;
+        fill(dc,RECT{left:x+1,top:y+size/5,right:x+size/2,bottom:y+size/2},color,0);
+        fill(dc,RECT{left:x+1,top:y+size/3,right:x+size-1,bottom:y+size-2},color,0);
+        return;
+    }
     if win7() {
         win10_logo(dc, r, hover, press);
         return;

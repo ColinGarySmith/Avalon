@@ -48,6 +48,28 @@ fn derive(index: usize, power: u32) -> Roles {
     }
 }
 
+pub fn parse_saved(text: &str) -> (usize, [u8; 6]) {
+    let mut theme = 0;
+    let mut levels = [100; 6];
+    for (key,value) in text.lines().filter_map(|line| line.split_once('=')) {
+        match key.trim() {
+            "theme" => if let Some(i) = NAMES.iter().position(|name| name.eq_ignore_ascii_case(value.trim())) { theme = i; },
+            "intensity" => for (level,value) in levels.iter_mut().zip(value.split(',')) {
+                if let Ok(amount) = value.trim().parse::<u8>() { *level = amount.clamp(60, 120); }
+            },
+            _ => {}
+        }
+    }
+    (theme,levels)
+}
+
+pub fn changed_message() -> u32 {
+    static ID: LazyLock<u32> = LazyLock::new(|| unsafe {
+        windows_sys::Win32::UI::WindowsAndMessaging::RegisterWindowMessageW(windows_sys::core::w!("Avalon.PhosphorChanged"))
+    });
+    *ID
+}
+
 pub fn get((index, level): (usize, u8)) -> &'static Roles {
     static TABLE: LazyLock<[[Roles; 61]; 6]> = LazyLock::new(|| {
         std::array::from_fn(|i| std::array::from_fn(|v| derive(i, v as u32 + 60)))

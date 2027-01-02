@@ -131,7 +131,7 @@ pub(super) unsafe fn draw_start_footer(dc: HDC, w: i32, h: i32, f_glyph: HFONT, 
     SelectObject(dc, f_small);
     let note = NOTE.with_borrow(|n| n.clone());
     if crate::shell_preview::active() && note.is_empty() {
-        let keys = t!("↑/↓ Выбор   Enter Открыть   Esc Закрыть", "↑/↓ Select   Enter Open   Esc Close");
+        let keys = t!("↑/↓ Выбор   Enter Открыть   Esc Закрыть", "↑/↓ Select   Enter Open   Esc Close", tw: "↑/↓ 選取   Enter 開啟   Esc 關閉");
         text(dc, keys, r(24, h - 52, w - 24, h - 12), pal().dim, DT_LEFT);
         return;
     }

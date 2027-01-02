@@ -70,8 +70,8 @@ pub(crate) unsafe fn append(parent: HMENU) {
         menu::item(m, FIRST + id, CMD_GLYPHS[id], tip_text(CMD + id as i32), bar.visible().contains(&id));
     }
     menu::sep(m);
-    menu::item(m, RESET, "", t!("Восстановить панель", "Reset toolbar"), false);
-    menu::submenu(parent, "", t!("Панель инструментов", "Toolbar"), m);
+    menu::item(m, RESET, "", t!("Восстановить панель", "Reset toolbar", tw: "重設工具列"), false);
+    menu::submenu(parent, "", t!("Панель инструментов", "Toolbar", tw: "工具列"), m);
 }
 
 pub(crate) unsafe fn apply(h: HWND, id: usize) -> bool {
@@ -89,9 +89,9 @@ pub(super) unsafe fn context(chrome: HWND, key: i32) {
     hide_tip(chrome);
     let h = GetParent(chrome);
     let m = CreatePopupMenu();
-    if pos > 0 { menu::item(m, 1, "", t!("Сдвинуть влево", "Move left"), false); }
-    if pos + 1 < bar.count { menu::item(m, 2, "", t!("Сдвинуть вправо", "Move right"), false); }
-    menu::item(m, 3, "", t!("Скрыть с панели", "Hide from toolbar"), false);
+    if pos > 0 { menu::item(m, 1, "", t!("Сдвинуть влево", "Move left", tw: "向左移動"), false); }
+    if pos + 1 < bar.count { menu::item(m, 2, "", t!("Сдвинуть вправо", "Move right", tw: "向右移動"), false); }
+    menu::item(m, 3, "", t!("Скрыть с панели", "Hide from toolbar", tw: "從工具列隱藏"), false);
     menu::sep(m);
     append(m);
     match menu::track(h, m) {
